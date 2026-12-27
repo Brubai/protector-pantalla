@@ -1148,7 +1148,7 @@ input[type="range"] {
 .module-header:has(#orrery) .module-tag { display: none; }
 .module-header #orrery {
   flex: none;
-  width: clamp(64px, 10vw, 105px);
+  width: clamp(29px, 9vh, 44px);
   height: clamp(29px, 9vh, 44px);
 }
 .module-pane > #orrery:not([hidden]) {

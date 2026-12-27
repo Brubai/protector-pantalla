@@ -111,8 +111,8 @@ export function setupSky(state, save) {
     ctx.fillStyle = ctx.strokeStyle = accent;
     ctx.lineWidth = icon ? .7 : .85;
     const cx = w/2, cy = h*(earth ? .78 : .5);
-    const radius = Math.min(w*.445,h*2);
-    const tilt = Math.asin(Math.min(.65,h*(earth ? .135 : .36)/radius));
+    const radius = icon ? Math.min(w, h) * .39 : Math.min(w*.445,h*2);
+    const tilt = icon ? Math.PI / 2 : Math.asin(Math.min(.65,h*(earth ? .135 : .36)/radius));
     function project([x,y,z]) {
       return [cx + x*radius, cy - y*radius*Math.sin(tilt) - z*(earth?h*.6:radius)*Math.cos(tilt)];
     }
@@ -131,12 +131,21 @@ export function setupSky(state, save) {
       markers.push({name,x,y,size:icon ? size*.48 : size,dim});
     }
     const day = new Date(date.getFullYear(),date.getMonth(),date.getDate());
-    if (!earth) {
+    if (icon) {
+      ctx.globalAlpha = .65;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+      ctx.stroke();
+      const [x, y] = heliocentric(planets[1], date);
+      const angle = Math.atan2(y, x);
+      add('Sun', [0, 0, 0], 4.4);
+      add('Earth', [Math.cos(angle), Math.sin(angle), 0], 4.2);
+    } else if (!earth) {
       if (+day !== orbitDay) {
         orbits = buildOrbits(day);
         orbitDay = +day;
       }
-      for (const orbit of orbits) path(orbit,icon ? .63 : .38);
+      for (const orbit of orbits) path(orbit,.38);
       add('Sun',[0,0,0],4.4);
       planets.forEach(body => add(body[0],heliocentric(body,date),body[4]));
     } else {
