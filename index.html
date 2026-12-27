@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <title>Protector Pantalla — Telemetría</title>
+  <link rel="icon" type="image/png" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-mode="day" data-accent="amber" data-frame="off">
+  <div id="stage" class="stage">
+    <!-- Optional 20:9 Phone Frame shell for desktop testing -->
+    <div id="device-shell" class="device-shell">
+      <div class="device-camera" aria-hidden="true"></div>
+
+      <!-- Main OLED pure-black viewport -->
+      <main id="viewport" class="viewport" aria-label="Pantalla principal de telemetría">
+        <!-- Top telemetry hairline (only visible when screen is tapped) -->
+        <header class="top-bar" id="top-bar">
+          <div class="top-left">
+            <span class="status-dot" id="status-dot"></span>
+            <span class="meta-label" id="mode-badge">DÍA · ESCRITORIO</span>
+            <span class="meta-sep">/</span>
+            <span class="meta-label" id="location-badge">CÓRDOBA, AR</span>
+            <span class="sim-pill hidden" id="sim-badge">SIM</span>
+          </div>
+          <div class="top-right">
+            <div class="module-pills" id="module-pills" role="tablist" aria-label="Módulos laterales"></div>
+            <button type="button" class="top-fs-btn" id="btn-top-fullscreen" title="Pantalla completa" aria-label="Pantalla completa">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
+                <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- Subtle OLED burn-in drift layer -->
+        <div id="burnin-layer" class="burnin-layer">
+          <!-- Modular Split Grid -->
+          <section class="split-grid">
+            <!-- LEFT PRIMARY ZONE: Clock + Perimeter Seconds + Week Strip + Day of Year -->
+            <div class="primary-pane">
+              <div class="clock-stage" id="clock-stage">
+                <canvas id="clock-canvas" aria-label="Reloj digital con segundos en el perímetro"></canvas>
+              </div>
+
+              <div class="calendar-block">
+                <div class="calendar-meta">
+                  <span class="date-full" id="date-full">DIC 2026</span>
+                  <div class="doy-group">
+                    <span class="doy-value" id="doy-value">361/365</span>
+                    <div class="doy-track" aria-hidden="true">
+                      <div class="doy-fill" id="doy-fill"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="week-strip" id="week-strip" role="list" aria-label="Días de la semana"></div>
+              </div>
+            </div>
+
+            <!-- VERTICAL TECHNICAL DIVIDER -->
+            <div class="split-divider" aria-hidden="true"></div>
+
+            <!-- RIGHT MODULAR SLOT: Solar Trajectory (default) / AI Agents / Star Map -->
+            <aside class="module-pane" id="module-pane" aria-label="Panel lateral modular">
+              <div class="module-header">
+                <span class="module-title" id="module-title">TRAYECTORIA SOLAR</span>
+                <span class="module-tag" id="module-tag">LIVE · OFFLINE</span>
+              </div>
+              <div class="module-body" id="module-mount"></div>
+            </aside>
+          </section>
+        </div>
+
+        <!-- Brightness / Dimming overlay (pure black opacity veil for night/OLED dimming) -->
+        <div id="dim-veil" class="dim-veil" aria-hidden="true"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Auto-hiding Settings & Prototype Testing Drawer -->
+  <div id="hud-backdrop" class="hud-backdrop hidden" aria-hidden="true"></div>
+  <section id="hud-drawer" class="hud-drawer hidden" role="dialog" aria-label="Ajustes y controles de prueba">
+    <div class="hud-header">
+      <div class="hud-title-group">
+        <span class="hud-kicker">CONTROL · PROTOTIPO</span>
+        <span class="hud-subtitle" id="hud-clock-preview">08:26:00 AM</span>
+      </div>
+      <div class="hud-actions-top">
+        <button type="button" class="btn-action btn-fs hidden" id="btn-install-pwa" title="Instalar como aplicación">INSTALAR APP</button>
+        <button type="button" class="btn-action btn-fs" id="btn-fullscreen" title="Pantalla completa">PANTALLA COMPLETA</button>
+        <button type="button" class="btn-chip" id="btn-close-hud" aria-label="Cerrar ajustes">✕</button>
+      </div>
+    </div>
+
+    <div class="hud-grid">
+      <!-- Time Simulation & Pixel Dissolve Test -->
+      <div class="hud-card">
+        <div class="hud-card-title">SIMULADOR DE HORA Y ANIMACIÓN</div>
+        <div class="control-row">
+          <label for="time-slider">Hora simulada</label>
+          <span class="mono-val" id="time-slider-label">REAL</span>
+        </div>
+        <input type="range" id="time-slider" min="0" max="1439" value="506" step="1" />
+        <div class="btn-row">
+          <button type="button" class="btn-action" id="btn-test-minute">+1 MIN (PROBAR PÍXELES)</button>
+          <button type="button" class="btn-ghost" id="btn-reset-time">HORA REAL</button>
+        </div>
+      </div>
+
+      <!-- Day / Night Mode & Brightness -->
+      <div class="hud-card">
+        <div class="hud-card-title">MODO DÍA / NOCHE Y BRILLO</div>
+        <div class="segmented" id="mode-segmented">
+          <button type="button" data-mode-opt="auto" class="active">AUTO</button>
+          <button type="button" data-mode-opt="day">DÍA</button>
+          <button type="button" data-mode-opt="night">NOCHE</button>
+        </div>
+        <div class="control-row compact">
+          <label for="brightness-slider">Intensidad</label>
+          <span class="mono-val" id="brightness-label">100%</span>
+        </div>
+        <input type="range" id="brightness-slider" min="15" max="100" value="100" step="1" />
+        <div class="schedule-row">
+          <label>Noche auto:</label>
+          <input type="number" id="night-start" min="0" max="23" value="22" aria-label="Hora inicio noche" />
+          <span>:00 —</span>
+          <input type="number" id="night-end" min="0" max="23" value="7" aria-label="Hora fin noche" />
+          <span>:00</span>
+        </div>
+      </div>
+
+      <!-- Accent & Active Side Module -->
+      <div class="hud-card">
+        <div class="hud-card-title">ACENTO DIURNO Y MÓDULO LATERAL</div>
+        <div class="accent-row" id="accent-row">
+          <button type="button" class="accent-btn active" data-accent-opt="amber">
+            <span class="swatch swatch-amber"></span>ÁMBAR
+          </button>
+          <button type="button" class="accent-btn" data-accent-opt="cyan">
+            <span class="swatch swatch-cyan"></span>CIAN
+          </button>
+          <button type="button" class="accent-btn" data-accent-opt="green">
+            <span class="swatch swatch-green"></span>VERDE
+          </button>
+          <button type="button" class="accent-btn" data-accent-opt="white">
+            <span class="swatch swatch-white"></span>BLANCO
+          </button>
+        </div>
+        <div class="control-row compact">
+          <label>Panel derecho</label>
+          <div class="segmented small" id="module-segmented"></div>
+        </div>
+      </div>
+
+      <!-- Location & Ergonomics -->
+      <div class="hud-card">
+        <div class="hud-card-title">UBICACIÓN SOLAR Y PANTALLA</div>
+        <div class="coord-grid">
+          <input type="text" id="input-city" value="Córdoba, AR" placeholder="Ciudad" aria-label="Ciudad" />
+          <input type="number" id="input-lat" step="0.0001" value="-31.4201" placeholder="Lat" aria-label="Latitud" />
+          <input type="number" id="input-lon" step="0.0001" value="-64.1888" placeholder="Lon" aria-label="Longitud" />
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn-ghost" id="btn-apply-coords">APLICAR</button>
+          <button type="button" class="btn-ghost" id="btn-gps">USAR GPS</button>
+          <button type="button" class="btn-ghost" id="btn-cordoba">CÓRDOBA</button>
+        </div>
+        <div class="toggle-row">
+          <label class="toggle-item">
+            <input type="checkbox" id="toggle-awake" checked />
+            <span>Pantalla encendida <em class="mono-val" id="awake-status">...</em></span>
+          </label>
+          <label class="toggle-item">
+            <input type="checkbox" id="toggle-burnin" checked />
+            <span>Anti burn-in OLED</span>
+          </label>
+          <label class="toggle-item">
+            <input type="checkbox" id="toggle-frame" />
+            <span>Marco 20:9 (PC)</span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

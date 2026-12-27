@@ -1,0 +1,639 @@
+import { getSolarPosition, getDailySolarSummary, formatTime12h } from '../solar-math.js';
+
+const DEG = Math.PI / 180;
+
+/**
+ * Check AABB overlap with margin.
+ */
+function boxesOverlap(a, b, pad = 4) {
+  return !(
+    a.x + a.w + pad <= b.x ||
+    b.x + b.w + pad <= a.x ||
+    a.y + a.h + pad <= b.y ||
+    b.y + b.h + pad <= a.y
+  );
+}
+
+/**
+ * Shortest squared distance from point (px, py) to segment (ax, ay)-(bx, by).
+ */
+function distSqPointToSegment(px, py, ax, ay, bx, by) {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq < 1e-6) return (px - ax) ** 2 + (py - ay) ** 2;
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+  const cx = ax + t * vx;
+  const cy = ay + t * vy;
+  return (px - cx) ** 2 + (py - cy) ** 2;
+}
+
+/**
+ * Check if a line segment intersects or comes within `pad` of an axis-aligned box.
+ */
+function segmentNearBox(seg, box, pad = 4) {
+  const x0 = box.x - pad;
+  const y0 = box.y - pad;
+  const x1 = box.x + box.w + pad;
+  const y1 = box.y + box.h + pad;
+
+  // Sample 8 points along segment (fast & plenty accurate for short labels)
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    const px = seg.ax + (seg.bx - seg.ax) * t;
+    const py = seg.ay + (seg.by - seg.ay) * t;
+    if (px >= x0 && px <= x1 && py >= y0 && py <= y1) return true;
+  }
+  return false;
+}
+
+/**
+ * Find the closest collision-free position for a text label around an anchor point.
+ * Evaluates candidate radial offsets and angles so the label hugs its anchor tightly
+ * without overlapping canvas edges, cardinal labels, other numbers, sun disc, vectors,
+ * horizon rim, or solar trajectory curve.
+ */
+function placeLabelNearAnchor({
+  anchor,
+  textW,
+  textH,
+  preferredAngle,
+  bounds,
+  obstacleBoxes,
+  curvePoints,
+  segments,
+  sunCircle,
+  horizonEllipse
+}) {
+  const angleOffsetsDeg = [0, -18, 18, -38, 38, -62, 62, -90, 90, -125, 125, 160, 180];
+  const clearances = [6, 10, 15, 21, 28, 36];
+
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const clearance of clearances) {
+    for (const degOff of angleOffsetsDeg) {
+      const ang = preferredAngle + degOff * DEG;
+      const ux = Math.cos(ang);
+      const uy = Math.sin(ang);
+
+      // Position box so its edge sits at `clearance` away from anchor along (ux, uy)
+      const halfDiagX = (textW * 0.5) * Math.abs(ux);
+      const halfDiagY = (textH * 0.5) * Math.abs(uy);
+      const centerDist = clearance + Math.hypot(halfDiagX, halfDiagY);
+
+      const cx = anchor.x + ux * centerDist;
+      const cy = anchor.y + uy * centerDist;
+      const box = {
+        x: cx - textW * 0.5,
+        y: cy - textH * 0.5,
+        w: textW,
+        h: textH,
+        cx,
+        cy
+      };
+
+      let score = clearance * 1.4 + Math.abs(degOff) * 0.22;
+
+      // 1. Canvas boundary clipping (strict penalty)
+      if (
+        box.x < bounds.minX ||
+        box.x + box.w > bounds.maxX ||
+        box.y < bounds.minY ||
+        box.y + box.h > bounds.maxY
+      ) {
+        score += 12000;
+      }
+
+      // 2. Keep labels OUTSIDE the horizon ellipse interior whenever possible
+      if (horizonEllipse) {
+        const corners = [
+          [box.cx, box.cy],
+          [box.x, box.y],
+          [box.x + box.w, box.y],
+          [box.x, box.y + box.h],
+          [box.x + box.w, box.y + box.h]
+        ];
+        let insideHits = 0;
+        for (const [px, py] of corners) {
+          const nx = (px - horizonEllipse.cx) / (horizonEllipse.rx + 2);
+          const ny = (py - horizonEllipse.cy) / (horizonEllipse.ry + 2);
+          if (nx * nx + ny * ny < 1.0) insideHits++;
+        }
+        if (insideHits > 0) {
+          score += 1600 + insideHits * 450;
+        }
+      }
+
+      // 3. Overlap with previously placed labels or cardinal letters
+      for (const ob of obstacleBoxes) {
+        if (boxesOverlap(box, ob, 5)) {
+          score += 4500;
+        }
+      }
+
+      // 4. Overlap with sun disc
+      if (sunCircle) {
+        const nearX = Math.max(box.x, Math.min(sunCircle.x, box.x + box.w));
+        const nearY = Math.max(box.y, Math.min(sunCircle.y, box.y + box.h));
+        const dSq = (sunCircle.x - nearX) ** 2 + (sunCircle.y - nearY) ** 2;
+        if (dSq < (sunCircle.r + 5) ** 2) {
+          score += 3200;
+        }
+      }
+
+      // 5. Overlap with horizon rim or solar trajectory arc points
+      const pad = 4;
+      for (let i = 0; i < curvePoints.length; i++) {
+        const pt = curvePoints[i];
+        if (
+          pt.x >= box.x - pad &&
+          pt.x <= box.x + box.w + pad &&
+          pt.y >= box.y - pad &&
+          pt.y <= box.y + box.h + pad
+        ) {
+          score += 550;
+        }
+      }
+
+      // 6. Overlap with center-to-sun or sunrise/sunset radial vectors
+      for (const seg of segments) {
+        if (segmentNearBox(seg, box, 4)) {
+          score += 700;
+        }
+      }
+
+      if (score < bestScore) {
+        bestScore = score;
+        best = box;
+      }
+    }
+  }
+
+  // Clamp into bounds as final safety net
+  if (best) {
+    best.x = Math.max(bounds.minX, Math.min(bounds.maxX - best.w, best.x));
+    best.y = Math.max(bounds.minY, Math.min(bounds.maxY - best.h, best.y));
+    best.cx = best.x + best.w * 0.5;
+    best.cy = best.y + best.h * 0.5;
+  }
+  return best;
+}
+
+/**
+ * 3D Perspective Solar Trajectory Module (Real 100% Offline Astronomical Calculation).
+ * Minimalist technical interpretation of the hand-sketched solar chart:
+ * - Horizon ellipse with N / S / E / O cardinal axes
+ * - Dashed daytime solar arc above horizon + faint nocturnal arc below horizon
+ * - Live sun position with fine radial vector from center observer
+ * - Sunrise time anchored near sunrise point, sunset time near sunset point,
+ *   and live elevation anchored near the sun — all with collision avoidance.
+ */
+export function createSolarModule() {
+  let rootEl = null;
+  let canvas = null;
+  let ctx = null;
+  let resizeObserver = null;
+
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+
+  let cachedKey = '';
+  let cachedSummary = null;
+
+  function resize() {
+    if (!canvas || !canvas.parentElement) return;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    width = rect.width;
+    height = rect.height;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+
+  function project(altDeg, azDeg, cx, cy, R) {
+    const yaw = 194 * DEG;
+    const tilt = 28 * DEG;
+
+    const alt = altDeg * DEG;
+    const az = azDeg * DEG;
+
+    const cosAlt = Math.cos(alt);
+    const wx = cosAlt * Math.sin(az); // +East
+    const wy = cosAlt * Math.cos(az); // +North
+    let wz = Math.sin(alt);           // +Up
+
+    if (wz < 0) wz *= 0.42;
+
+    const rx = wx * Math.cos(yaw) - wy * Math.sin(yaw);
+    const ry = wx * Math.sin(yaw) + wy * Math.cos(yaw);
+
+    return {
+      x: cx + rx * R,
+      y: cy - ry * R * Math.sin(tilt) - wz * R * Math.cos(tilt)
+    };
+  }
+
+  function readTheme() {
+    const cs = getComputedStyle(document.body);
+    const rgb = cs.getPropertyValue('--accent-rgb').trim() || '255, 176, 0';
+    const textPrimary = cs.getPropertyValue('--text-primary').trim() || '#ffe4a8';
+    const accent = cs.getPropertyValue('--accent').trim() || '#ffb000';
+    const fontFamily = cs.getPropertyValue('--font-mono').trim() || 'monospace';
+    const isNight = document.body.dataset.mode === 'night';
+    return { rgb, textPrimary, accent, fontFamily, isNight };
+  }
+
+  return {
+    id: 'solar',
+    title: 'TRAYECTORIA SOLAR',
+    shortLabel: 'SOL',
+    tag: 'LIVE · OFFLINE',
+
+    mount(container) {
+      rootEl = document.createElement('div');
+      rootEl.className = 'solar-wrap';
+      rootEl.innerHTML = `
+        <div class="solar-canvas-wrap">
+          <canvas aria-label="Diagrama de trayectoria solar"></canvas>
+        </div>
+      `;
+      container.appendChild(rootEl);
+
+      canvas = rootEl.querySelector('canvas');
+      ctx = canvas.getContext('2d');
+      resize();
+      resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(canvas.parentElement);
+    },
+
+    update(state, displayDate) {
+      if (!ctx || width < 10) return;
+
+      const { lat, lon } = state.location;
+      const dayKey = `${displayDate.getFullYear()}-${displayDate.getMonth()}-${displayDate.getDate()}|${lat.toFixed(3)}|${lon.toFixed(3)}`;
+      if (dayKey !== cachedKey) {
+        cachedSummary = getDailySolarSummary(displayDate, lat, lon);
+        cachedKey = dayKey;
+      }
+
+      const summary = cachedSummary;
+      const pos = getSolarPosition(displayDate, lat, lon);
+      const { rgb, textPrimary, accent, fontFamily, isNight } = readTheme();
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, width, height);
+
+      // Leave clean breathing room on left & right so sunrise/sunset times sit OUTSIDE the horizon ellipse
+      const R = Math.max(44, Math.min((width - 134) * 0.5, height * 0.42));
+      const cx = width * 0.5;
+      const cy = height * 0.62;
+      const horizonEllipse = { cx, cy, rx: R, ry: R * Math.sin(28 * DEG) };
+
+      const curvePoints = [];
+      const obstacleBoxes = [];
+      const segments = [];
+
+      // 1. Horizon Ellipse
+      ctx.beginPath();
+      for (let a = 0; a <= 360; a += 6) {
+        const p = project(0, a, cx, cy, R);
+        if (a === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+        if (a % 12 === 0 && a < 360) curvePoints.push(p);
+      }
+      ctx.closePath();
+      ctx.fillStyle = `rgba(${rgb}, ${isNight ? 0.025 : 0.04})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.30 : 0.45})`;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      // 2. Cardinal Axes (N-S and E-O)
+      const pN = project(0, 0, cx, cy, R);
+      const pS = project(0, 180, cx, cy, R);
+      const pE = project(0, 90, cx, cy, R);
+      const pO = project(0, 270, cx, cy, R);
+
+      ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.16 : 0.22})`;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(pN.x, pN.y);
+      ctx.lineTo(pS.x, pS.y);
+      ctx.moveTo(pE.x, pE.y);
+      ctx.lineTo(pO.x, pO.y);
+      ctx.stroke();
+
+      // Cardinal Labels (N, S, E, O) + register their boxes as collision obstacles
+      const cardFontSize = Math.max(9, Math.round(R * 0.125));
+      ctx.font = `600 ${cardFontSize}px ${fontFamily}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = `rgba(${rgb}, ${isNight ? 0.46 : 0.66})`;
+
+      const cardinals = [
+        { lbl: 'N', az: 0 },
+        { lbl: 'E', az: 90 },
+        { lbl: 'S', az: 180 },
+        { lbl: 'O', az: 270 }
+      ];
+      for (const c of cardinals) {
+        const pt = project(0, c.az, cx, cy, R * 1.15);
+        ctx.fillText(c.lbl, pt.x, pt.y);
+        obstacleBoxes.push({
+          x: pt.x - cardFontSize * 0.65,
+          y: pt.y - cardFontSize * 0.65,
+          w: cardFontSize * 1.3,
+          h: cardFontSize * 1.3
+        });
+      }
+
+      // 3. Sunrise & Sunset Horizon Points + Radial Lines
+      let pRise = null;
+      let pSet = null;
+      if (summary.polarState === 'normal') {
+        pRise = project(0, summary.sunriseAz, cx, cy, R);
+        pSet = project(0, summary.sunsetAz, cx, cy, R);
+
+        ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.22 : 0.36})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(pRise.x, pRise.y);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(pSet.x, pSet.y);
+        ctx.stroke();
+
+        segments.push({ ax: cx, ay: cy, bx: pRise.x, by: pRise.y });
+        segments.push({ ax: cx, ay: cy, bx: pSet.x, by: pSet.y });
+
+        ctx.fillStyle = `rgba(${rgb}, ${isNight ? 0.55 : 0.85})`;
+        ctx.beginPath();
+        ctx.arc(pRise.x, pRise.y, 2.5, 0, Math.PI * 2);
+        ctx.arc(pSet.x, pSet.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 4. Nocturnal Trajectory Arc (below horizon, faint fine dots)
+      ctx.save();
+      ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.24 : 0.14})`;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 4]);
+      let inNightSeg = false;
+      ctx.beginPath();
+      for (let i = 0; i < summary.samples.length; i++) {
+        const s = summary.samples[i];
+        if (!s.isDay) {
+          const p = project(s.alt, s.az, cx, cy, R);
+          if (!inNightSeg) {
+            ctx.moveTo(p.x, p.y);
+            inNightSeg = true;
+          } else {
+            ctx.lineTo(p.x, p.y);
+          }
+          if (i % 3 === 0) curvePoints.push(p);
+        } else {
+          inNightSeg = false;
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // 5. Daytime Solar Trajectory Arc (dashed curve above horizon)
+      ctx.save();
+      ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.34 : 0.74})`;
+      ctx.lineWidth = 1.45;
+      ctx.setLineDash([5, 4]);
+      let inDaySeg = false;
+      ctx.beginPath();
+      for (let i = 0; i < summary.samples.length; i++) {
+        const s = summary.samples[i];
+        if (s.isDay) {
+          const p = project(s.alt, s.az, cx, cy, R);
+          if (!inDaySeg) {
+            ctx.moveTo(p.x, p.y);
+            inDaySeg = true;
+          } else {
+            ctx.lineTo(p.x, p.y);
+          }
+          if (i % 2 === 0) curvePoints.push(p);
+        } else {
+          inDaySeg = false;
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // 6. Center Observer Reticle
+      ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.48 : 0.78})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 3.5);
+      ctx.lineTo(cx + 4.5, cy);
+      ctx.lineTo(cx, cy + 3.5);
+      ctx.lineTo(cx - 4.5, cy);
+      ctx.closePath();
+      ctx.stroke();
+
+      // 7. Live Sun Marker + Fine Vector from Center Observer
+      const pSun = project(pos.alt, pos.az, cx, cy, R);
+      const pFoot = project(0, pos.az, cx, cy, R * Math.cos(pos.alt * DEG));
+      const sunR = pos.isDay ? (isNight ? 4.2 : 5.2) : 4.2;
+
+      segments.push({ ax: cx, ay: cy, bx: pSun.x, by: pSun.y });
+
+      if (pos.isDay) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.14 : 0.22})`;
+        ctx.lineWidth = 0.8;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(pSun.x, pSun.y);
+        ctx.lineTo(pFoot.x, pFoot.y);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.55 : 0.88})`;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(pSun.x, pSun.y);
+        ctx.stroke();
+
+        if (!isNight) {
+          const grad = ctx.createRadialGradient(pSun.x, pSun.y, 1, pSun.x, pSun.y, 14);
+          grad.addColorStop(0, `rgba(${rgb}, 0.52)`);
+          grad.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(pSun.x, pSun.y, 14, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = isNight ? accent : textPrimary;
+        ctx.beginPath();
+        ctx.arc(pSun.x, pSun.y, sunR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else {
+        ctx.save();
+        ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.28 : 0.35})`;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(pSun.x, pSun.y);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = '#000000';
+        ctx.beginPath();
+        ctx.arc(pSun.x, pSun.y, sunR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.65 : 0.78})`;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      }
+
+      // 8. Anchored Labels with Collision Avoidance:
+      //    - Sunrise time near pRise
+      //    - Sunset time near pSet
+      //    - Elevation angle near pSun
+      const bounds = { minX: 4, maxX: width - 4, minY: 4, maxY: height - 4 };
+      const sunCircle = { x: pSun.x, y: pSun.y, r: sunR + 3 };
+
+      const timeFontSize = Math.max(9.5, Math.min(11.5, Math.round(R * 0.14)));
+      const remFontSize = Math.max(9, Math.min(11, Math.round(R * 0.13)));
+      const elevFontSize = Math.max(10.5, Math.min(13.5, Math.round(R * 0.165)));
+
+      // Helper to measure & render a single- or multi-line collision-free label
+      const drawPlacedLines = (lines, anchor, preferredAngle) => {
+        let maxW = 0;
+        let totalH = 0;
+        const lineGap = 2;
+
+        const measured = lines.map((ln) => {
+          ctx.font = `${ln.weight || 600} ${ln.size}px ${fontFamily}`;
+          const w = Math.ceil(ctx.measureText(ln.text).width);
+          const h = Math.ceil(ln.size * 1.18);
+          maxW = Math.max(maxW, w);
+          totalH += h;
+          return { ...ln, w, h };
+        });
+        totalH += lineGap * Math.max(0, measured.length - 1);
+
+        const textW = maxW + 4;
+        const textH = totalH + 2;
+
+        const box = placeLabelNearAnchor({
+          anchor,
+          textW,
+          textH,
+          preferredAngle,
+          bounds,
+          obstacleBoxes,
+          curvePoints,
+          segments,
+          sunCircle,
+          horizonEllipse
+        });
+
+        if (!box) return;
+        obstacleBoxes.push(box);
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+        ctx.fillRect(box.x - 1, box.y - 1, box.w + 2, box.h + 2);
+
+        let curY = box.y + 1;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (const ln of measured) {
+          ctx.font = `${ln.weight || 600} ${ln.size}px ${fontFamily}`;
+          ctx.fillStyle = ln.color;
+          ctx.fillText(ln.text, box.cx, curY + ln.h * 0.5);
+          curY += ln.h + lineGap;
+        }
+      };
+
+      // Place Sunrise time near pRise
+      if (pRise && summary.sunrise) {
+        const riseText = formatTime12h(summary.sunrise);
+        const riseAngle = Math.atan2(pRise.y - cy, pRise.x - cx);
+        drawPlacedLines(
+          [
+            {
+              text: riseText,
+              size: timeFontSize,
+              color: isNight ? `rgba(${rgb}, 0.72)` : textPrimary,
+              weight: 500
+            }
+          ],
+          pRise,
+          riseAngle
+        );
+      }
+
+      // Place Sunset time near pSet, with remaining daylight (HH:MM) directly above it while sun is up
+      if (pSet && summary.sunset) {
+        const setText = formatTime12h(summary.sunset);
+        const setAngle = Math.atan2(pSet.y - cy, pSet.x - cx);
+        const setLines = [];
+
+        if (pos.isDay && displayDate < summary.sunset) {
+          const remTotalMin = Math.max(0, Math.ceil((summary.sunset.getTime() - displayDate.getTime()) / 60000));
+          const remH = Math.floor(remTotalMin / 60);
+          const remM = remTotalMin % 60;
+          const remText = `${String(remH).padStart(2, '0')}:${String(remM).padStart(2, '0')}`;
+          setLines.push({
+            text: remText,
+            size: remFontSize,
+            color: accent,
+            weight: 600
+          });
+        }
+
+        setLines.push({
+          text: setText,
+          size: timeFontSize,
+          color: isNight ? `rgba(${rgb}, 0.72)` : textPrimary,
+          weight: 500
+        });
+
+        drawPlacedLines(setLines, pSet, setAngle);
+      }
+
+      // Place Sun Elevation right beside the live sun marker (radially outward from center)
+      const altRounded = Math.round(pos.alt);
+      const elevText = `${altRounded}°`;
+      const sunAngle = Math.atan2(pSun.y - cy, pSun.x - cx);
+      drawPlacedLines(
+        [
+          {
+            text: elevText,
+            size: elevFontSize,
+            color: accent,
+            weight: 700
+          }
+        ],
+        pSun,
+        sunAngle
+      );
+
+      ctx.restore();
+    },
+
+    unmount() {
+      if (resizeObserver) resizeObserver.disconnect();
+      if (rootEl && rootEl.parentElement) rootEl.parentElement.removeChild(rootEl);
+      rootEl = null;
+      canvas = null;
+      ctx = null;
+      cachedKey = '';
+    }
+  };
+}
