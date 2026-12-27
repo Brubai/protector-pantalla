@@ -3,6 +3,8 @@ import { getSolarPosition, getDailySolarSummary, formatTime12h } from '../solar-
 import { skyPosition } from '../sky.js';
 
 const DEG = Math.PI / 180;
+const TRAIL_MINUTES = 120;
+const TRAIL_STEP_MINUTES = 5;
 const BODIES = [
   { name: 'Moon', label: 'Luna', dash: [4, 3], radius: 3.8 },
   { name: 'Venus', label: 'Venus', dash: [1, 3], radius: 2.7 },
@@ -19,6 +21,34 @@ function sampleDay(name, date, lat, lon) {
     samples.push(skyPosition(name, new Date(t), lat, lon));
   }
   return samples;
+}
+
+function drawTrail(ctx, points, radius, rgb, aboveHorizon) {
+  const tail = points[0];
+  const head = points[points.length - 1];
+  const gradient = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
+  gradient.addColorStop(0, `rgba(${rgb}, 0)`);
+  gradient.addColorStop(1, `rgba(${rgb}, ${aboveHorizon ? 0.8 : 0.42})`);
+
+  const edges = points.map((point, i) => {
+    const before = points[Math.max(0, i - 1)];
+    const after = points[Math.min(i + 1, points.length - 1)];
+    const dx = after.x - before.x;
+    const dy = after.y - before.y;
+    const halfWidth = radius * i / (points.length - 1);
+    const scale = halfWidth / (Math.hypot(dx, dy) || 1);
+    return { x: point.x, y: point.y, nx: -dy * scale, ny: dx * scale };
+  });
+
+  ctx.save();
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.moveTo(tail.x, tail.y);
+  for (const { x, y, nx, ny } of edges) ctx.lineTo(x + nx, y + ny);
+  for (const { x, y, nx, ny } of edges.reverse()) ctx.lineTo(x - nx, y - ny);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }
 
 /**
@@ -378,27 +408,17 @@ export function createSolarModule() {
         if (motion === 'trail') {
           const minute = Math.floor(+displayDate / 60000);
           if (path.trailMinute !== minute) {
-            path.trail = Array.from({ length: 12 }, (_, i) =>
-              skyPosition(body.name, new Date((minute - (12 - i) * 5) * 60000), lat, lon));
+            const length = TRAIL_MINUTES / TRAIL_STEP_MINUTES;
+            path.trail = Array.from({ length }, (_, i) => {
+              const sampleMinute = minute - TRAIL_MINUTES + i * TRAIL_STEP_MINUTES;
+              return skyPosition(body.name, new Date(sampleMinute * 60000), lat, lon);
+            });
             path.trailMinute = minute;
           }
 
-          ctx.save();
-          ctx.lineWidth = 1.4;
-          const samples = [...path.trail, path.position];
-          let previous = project(samples[0].alt, samples[0].az, cx, cy, R);
-          for (let i = 1; i < samples.length; i++) {
-            const sample = samples[i];
-            const next = project(sample.alt, sample.az, cx, cy, R);
-            const opacity = (i / path.trail.length) ** 1.4 * (sample.alt >= 0 ? 0.7 : 0.33);
-            ctx.strokeStyle = `rgba(${rgb}, ${opacity})`;
-            ctx.beginPath();
-            ctx.moveTo(previous.x, previous.y);
-            ctx.lineTo(next.x, next.y);
-            ctx.stroke();
-            previous = next;
-          }
-          ctx.restore();
+          const points = path.trail.map(sample => project(sample.alt, sample.az, cx, cy, R));
+          points.push(pt);
+          drawTrail(ctx, points, body.radius, rgb, alt >= 0);
           continue;
         }
 

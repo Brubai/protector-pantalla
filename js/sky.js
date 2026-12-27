@@ -132,14 +132,23 @@ export function setupSky(state, save) {
     }
     const day = new Date(date.getFullYear(),date.getMonth(),date.getDate());
     if (icon) {
+      const earthRadius = planets[1][3];
       ctx.globalAlpha = .65;
       ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+      ctx.arc(cx, cy, radius * earthRadius, 0, 2 * Math.PI);
       ctx.stroke();
-      const [x, y] = heliocentric(planets[1], date);
-      const angle = Math.atan2(y, x);
       add('Sun', [0, 0, 0], 4.4);
-      add('Earth', [Math.cos(angle), Math.sin(angle), 0], 4.2);
+      for (const body of planets) {
+        const [name, , , , size] = body;
+        const position = heliocentric(body, date);
+        if (name === 'Earth') {
+          // Place the marker on the simplified circular orbit at its actual longitude.
+          const longitude = Math.atan2(position[1], position[0]);
+          add(name, [earthRadius * Math.cos(longitude), earthRadius * Math.sin(longitude), 0], 3.4);
+        } else {
+          add(name, position, size);
+        }
+      }
     } else if (!earth) {
       if (+day !== orbitDay) {
         orbits = buildOrbits(day);

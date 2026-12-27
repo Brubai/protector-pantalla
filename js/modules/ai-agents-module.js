@@ -1,7 +1,6 @@
 ﻿const dateTime = new Intl.DateTimeFormat('es-AR', {
   day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
 });
-const percent = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
 
 function remainingTime(ms) {
   const minutes = Math.ceil(ms / 60000);
@@ -80,14 +79,15 @@ export function createAiAgentsModule() {
         usage.percent >= 0 && usage.percent <= 100;
       const hasDate = Number.isFinite(reset);
       const active = valid && (!hasDate || reset > now);
+      const used = active ? Math.round(usage.percent) : 0;
       nextRefresh = active && hasDate ? Math.min(reset, now + 1000) : now + 1000;
 
       fields.provider.setAttribute('aria-label', provider);
       fields.provider.firstElementChild.setAttribute('href', '#logo-' + provider);
-      fields.used.textContent = active ? `${percent.format(usage.percent)}%` : '—';
+      fields.used.textContent = active ? `${used}%` : '—';
       fields.fill.style.width = active ? `${usage.percent}%` : '0%';
       fields.label.textContent = active ? 'CONSUMIDO' : valid ? 'CUOTA VENCIDA · ACTUALIZÁ LOS DATOS' : 'SIN DATOS · CONFIGURÁ EL CONSUMO EN AJUSTES';
-      fields.available.textContent = active ? `${percent.format(100 - usage.percent)}% DISPONIBLE` : '';
+      fields.available.textContent = active ? `${100 - used}% DISPONIBLE` : '';
       fields.reset.textContent = !active ? '—' : hasDate ? dateTime.format(reset).toUpperCase() : 'SIN FECHA';
       fields.remaining.textContent = active && hasDate ? remainingTime(reset - now) : '—';
       fields.source.textContent = valid && usage.source ? usage.source : '—';

@@ -82,17 +82,17 @@ export function setupUsage(state, save) {
       const expired = end <= now;
       const days = Math.min(7, Math.max(0, Math.ceil((end - now) / DAY)));
       const valid = record && !expired;
-      const percent = valid ? record.percent + '%' : '—';
+      const percent = valid ? Math.round(record.percent) + '%' : '—';
       const offline = record && !manual[name] && !connected;
-      row.querySelector('.usage-percent').textContent = percent + (offline ? '*' : '');
-      row.querySelector('.agent-bar-fill').style.width = valid ? percent : '0%';
+      row.querySelector('.usage-percent').textContent = percent;
+      row.querySelector('.agent-bar-fill').style.width = valid ? record.percent + '%' : '0%';
       dots.classList.toggle('unknown', !Number.isFinite(days));
       [...dots.children].forEach((dot, i) => dot.classList.toggle('lit', i >= 7 - days));
       const time = expired ? 'Ciclo vencido' : Number.isFinite(days)
         ? days === 1 ? 'Falta 1 día o menos' : 'Faltan ' + days + ' días'
         : 'Sin fecha de reinicio';
       const detail = record
-        ? record.source + ' · ' + percent + ' · ' + time + (offline ? ' · sin conexión' : '')
+        ? record.source + ' · ' + percent + ' · ' + time + (offline ? ' · última lectura sin conexión' : '')
         : 'Sin datos. Usá el servidor local o ingresá la cuota.';
       row.title = name + ' · ' + detail;
       row.setAttribute('aria-label', row.title);
