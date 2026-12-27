@@ -198,14 +198,14 @@ export class ClockRenderer {
 
   computeLayout() {
     const padX = Math.max(10, this.width * 0.028);
-    const padY = Math.max(10, this.height * 0.06);
+    const padY = Math.max(6, this.height * 0.042);
     const rx = Math.round(padX) + 0.5;
     const ry = Math.round(padY) + 0.5;
     const rw = Math.round(this.width - padX * 2);
     const rh = Math.round(this.height - padY * 2);
 
-    // Fit 4 big digits + colon + AM/PM column cleanly inside rectangle
-    const fontByH = rh * 0.64;
+    // Fit 4 big digits + colon + AM/PM column cleanly inside the sleeker rectangle
+    const fontByH = rh * 0.72;
     const fontByW = (rw * 0.78) / 3.15;
     const fontSize = Math.max(36, Math.min(fontByH, fontByW));
 
