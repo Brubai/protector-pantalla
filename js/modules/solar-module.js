@@ -1,7 +1,25 @@
 import { createSolarView } from './solar-view.js';
 import { getSolarPosition, getDailySolarSummary, formatTime12h } from '../solar-math.js';
+import { skyPosition } from '../sky.js';
 
 const DEG = Math.PI / 180;
+const BODIES = [
+  { name: 'Moon', label: 'Luna', dash: [4, 3], radius: 3.8 },
+  { name: 'Venus', label: 'Venus', dash: [1, 3], radius: 2.7 },
+  { name: 'Mars', label: 'Marte', dash: [3, 3, 1, 3], radius: 2.2 },
+  { name: 'Jupiter', label: 'Júpiter', dash: [2, 3], radius: 3.1 },
+  { name: 'Saturn', label: 'Saturno', dash: [5, 3, 1, 3], radius: 2.4 }
+];
+
+function sampleDay(name, date, lat, lon) {
+  const start = new Date(date).setHours(0, 0, 0, 0);
+  const end = new Date(date).setHours(24, 0, 0, 0);
+  const samples = [];
+  for (let t = start; t <= end; t += 15 * 60000) {
+    samples.push(skyPosition(name, new Date(t), lat, lon));
+  }
+  return samples;
+}
 
 /**
  * Check AABB overlap with margin.
@@ -64,10 +82,12 @@ function placeLabelNearAnchor({
   curvePoints,
   segments,
   sunCircle,
-  horizonEllipse
+  horizonEllipse,
+  bodyLabel = false
 }) {
   const angleOffsetsDeg = [0, -18, 18, -38, 38, -62, 62, -90, 90, -125, 125, 160, 180];
   const clearances = [6, 10, 15, 21, 28, 36];
+  if (bodyLabel) clearances.push(46, 58, 72, 88);
 
   let best = null;
   let bestScore = Infinity;
@@ -103,6 +123,7 @@ function placeLabelNearAnchor({
         box.y < bounds.minY ||
         box.y + box.h > bounds.maxY
       ) {
+        if (bodyLabel) continue;
         score += 12000;
       }
 
@@ -127,9 +148,15 @@ function placeLabelNearAnchor({
       }
 
       // 3. Overlap with previously placed labels or cardinal letters
-      for (const ob of obstacleBoxes) {
-        if (boxesOverlap(box, ob, 5)) {
-          score += 4500;
+      if (bodyLabel) {
+        if (obstacleBoxes.some(ob => boxesOverlap(box, ob, 2))) continue;
+        const leader = { ax: anchor.x, ay: anchor.y, bx: box.cx, by: box.cy };
+        for (const ob of obstacleBoxes) {
+          if (!ob.marker && segmentNearBox(leader, ob, 1)) score += 90;
+        }
+      } else {
+        for (const ob of obstacleBoxes) {
+          if (boxesOverlap(box, ob, 5)) score += 4500;
         }
       }
 
@@ -139,6 +166,7 @@ function placeLabelNearAnchor({
         const nearY = Math.max(box.y, Math.min(sunCircle.y, box.y + box.h));
         const dSq = (sunCircle.x - nearX) ** 2 + (sunCircle.y - nearY) ** 2;
         if (dSq < (sunCircle.r + 5) ** 2) {
+          if (bodyLabel) continue;
           score += 3200;
         }
       }
@@ -153,14 +181,14 @@ function placeLabelNearAnchor({
           pt.y >= box.y - pad &&
           pt.y <= box.y + box.h + pad
         ) {
-          score += 550;
+          score += bodyLabel ? 10 : 550;
         }
       }
 
       // 6. Overlap with center-to-sun or sunrise/sunset radial vectors
       for (const seg of segments) {
         if (segmentNearBox(seg, box, 4)) {
-          score += 700;
+          score += bodyLabel ? 24 : 700;
         }
       }
 
@@ -202,6 +230,8 @@ export function createSolarModule() {
 
   let cachedKey = '';
   let cachedSummary = null;
+  const paths = new Map();
+  let lastFrame = '';
   let view;
   let yaw, tilt;
 
@@ -214,6 +244,7 @@ export function createSolarModule() {
     height = rect.height;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
+    lastFrame = '';
   }
 
   function project(altDeg, azDeg, cx, cy, R) {
@@ -278,7 +309,19 @@ export function createSolarModule() {
       if (dayKey !== cachedKey) {
         cachedSummary = getDailySolarSummary(displayDate, lat, lon);
         cachedKey = dayKey;
+        paths.clear();
       }
+
+      yaw = view.heading() * DEG;
+      tilt = view.tilt * DEG;
+      const selected = BODIES.filter(body => state.skyBodies?.includes(body.name));
+      const motion = state.skyMotion ?? 'path';
+      // Only the camera needs animation at frame rate. Keep static sky views
+      // on the canvas between ticks, including during clock animations.
+      const frame = [dayKey, Math.floor(+displayDate / 1000), yaw, tilt,
+        document.body.dataset.mode, document.body.dataset.accent, state.skyBodies, motion].join('|');
+      if (frame === lastFrame) return;
+      lastFrame = frame;
 
       const summary = cachedSummary;
       const pos = getSolarPosition(displayDate, lat, lon);
@@ -289,8 +332,6 @@ export function createSolarModule() {
       ctx.clearRect(0, 0, width, height);
 
       // Leave clean breathing room on left & right so sunrise/sunset times sit OUTSIDE the horizon ellipse
-      yaw = view.heading() * DEG;
-      tilt = view.tilt * DEG;
       const R = Math.max(44, Math.min((width - 134) * 0.5, height * 0.42));
       const cx = width * 0.5;
       const cy = Math.min(height * 0.62, height - R * 1.15 * Math.sin(tilt) - 24);
@@ -314,6 +355,76 @@ export function createSolarModule() {
       ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.30 : 0.45})`;
       ctx.lineWidth = 1.1;
       ctx.stroke();
+
+      // Project every body's local daily path through the same camera as the Sun.
+      // Hollow markers and fainter arcs indicate positions below the horizon.
+      const markers = [];
+      for (const body of selected) {
+        if (!paths.has(body.name)) {
+          paths.set(body.name, {});
+        }
+        const path = paths.get(body.name);
+        const second = Math.floor(+displayDate / 1000);
+        if (path.second !== second) {
+          path.position = skyPosition(body.name, displayDate, lat, lon);
+          path.second = second;
+        }
+        const { alt, az } = path.position;
+        const pt = project(alt, az, cx, cy, R);
+        markers.push({ ...body, pt, alt });
+        obstacleBoxes.push({ x: pt.x - 4, y: pt.y - 4, w: 8, h: 8, marker: true });
+
+        if (motion === 'marker') continue;
+        if (motion === 'trail') {
+          const minute = Math.floor(+displayDate / 60000);
+          if (path.trailMinute !== minute) {
+            path.trail = Array.from({ length: 12 }, (_, i) =>
+              skyPosition(body.name, new Date((minute - (12 - i) * 5) * 60000), lat, lon));
+            path.trailMinute = minute;
+          }
+
+          ctx.save();
+          ctx.lineWidth = 1.4;
+          const samples = [...path.trail, path.position];
+          let previous = project(samples[0].alt, samples[0].az, cx, cy, R);
+          for (let i = 1; i < samples.length; i++) {
+            const sample = samples[i];
+            const next = project(sample.alt, sample.az, cx, cy, R);
+            const opacity = (i / path.trail.length) ** 1.4 * (sample.alt >= 0 ? 0.7 : 0.33);
+            ctx.strokeStyle = `rgba(${rgb}, ${opacity})`;
+            ctx.beginPath();
+            ctx.moveTo(previous.x, previous.y);
+            ctx.lineTo(next.x, next.y);
+            ctx.stroke();
+            previous = next;
+          }
+          ctx.restore();
+          continue;
+        }
+
+        path.samples ??= sampleDay(body.name, displayDate, lat, lon);
+        ctx.save();
+        ctx.lineWidth = 0.95;
+        ctx.setLineDash(body.dash);
+        let above;
+        let previous;
+        for (const sample of path.samples) {
+          const p = project(sample.alt, sample.az, cx, cy, R);
+          if (above !== (sample.alt >= 0)) {
+            if (previous) ctx.stroke();
+            above = sample.alt >= 0;
+            ctx.strokeStyle = `rgba(${rgb}, ${above ? 0.45 : 0.17})`;
+            ctx.beginPath();
+            ctx.moveTo(previous?.x ?? p.x, previous?.y ?? p.y);
+          }
+          ctx.lineTo(p.x, p.y);
+          previous = p;
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      const description = markers.map(({ label, alt }) => label + ' ' + Math.round(alt) + '°');
+      canvas.setAttribute('aria-label', ['Diagrama de trayectoria solar', ...description].join(', '));
 
       // 2. Cardinal Axes (N-S and E-O)
       const pN = project(0, 0, cx, cy, R);
@@ -430,6 +541,24 @@ export function createSolarModule() {
       ctx.stroke();
       ctx.restore();
 
+      for (const { name, pt, radius, alt } of markers) {
+        ctx.save();
+        ctx.strokeStyle = accent;
+        ctx.fillStyle = alt < 0 ? '#000' : textPrimary;
+        ctx.globalAlpha = alt < 0 ? 0.72 : 1;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, radius, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.stroke();
+        if (name === 'Saturn') {
+          ctx.beginPath();
+          ctx.ellipse(pt.x, pt.y, 5, 1.2, -0.42, 0, 2 * Math.PI);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // 6. Center Observer Reticle
       ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.48 : 0.78})`;
       ctx.lineWidth = 1;
@@ -515,7 +644,7 @@ export function createSolarModule() {
       const elevFontSize = Math.max(10.5, Math.min(13.5, Math.round(R * 0.165)));
 
       // Helper to measure & render a single- or multi-line collision-free label
-      const drawPlacedLines = (lines, anchor, preferredAngle) => {
+      const drawPlacedLines = (lines, anchor, preferredAngle, bodyLabel = false) => {
         let maxW = 0;
         let totalH = 0;
         const lineGap = 2;
@@ -543,11 +672,20 @@ export function createSolarModule() {
           curvePoints,
           segments,
           sunCircle,
-          horizonEllipse
+          horizonEllipse: bodyLabel ? null : horizonEllipse,
+          bodyLabel
         });
 
         if (!box) return;
         obstacleBoxes.push(box);
+        if (bodyLabel) {
+          ctx.strokeStyle = `rgba(${rgb}, 0.58)`;
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.moveTo(anchor.x, anchor.y);
+          ctx.lineTo(box.cx, box.cy);
+          ctx.stroke();
+        }
 
         ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
         ctx.fillRect(box.x - 1, box.y - 1, box.w + 2, box.h + 2);
@@ -626,6 +764,19 @@ export function createSolarModule() {
         pSun,
         sunAngle
       );
+
+      // Solar labels take priority. Shrink to three letters on crowded charts.
+      obstacleBoxes.push({ x: cx - 4, y: cy - 4, w: 8, h: 8 });
+      for (const { label, pt, alt } of markers) {
+        const compact = markers.length > 2 || R < 70;
+        const text = (compact ? label.slice(0, 3) : label).toUpperCase();
+        drawPlacedLines([{
+          text,
+          weight: 500,
+          size: Math.max(9, Math.min(12, R * 0.11)),
+          color: alt >= 0 ? textPrimary : `rgba(${rgb}, 0.72)`
+        }], pt, Math.atan2(pt.y - cy, pt.x - cx), true);
+      }
 
       ctx.restore();
     },

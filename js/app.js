@@ -4,6 +4,8 @@ import { ModuleRegistry } from './modules/registry.js';
 import { createSolarModule } from './modules/solar-module.js';
 import { createAiAgentsModule } from './modules/ai-agents-module.js';
 import { createStarMapModule } from './modules/starmap-module.js';
+import { setupUsage } from './usage.js';
+import { setupSky } from './sky.js';
 
 const STORAGE_KEY = 'protector_pantalla_state_v1';
 
@@ -100,6 +102,15 @@ function formatMinutesLabel(totalMins) {
 // ---------- Boot Application ----------
 
 const state = loadState();
+setupUsage(state, () => saveState(state));
+const updateSystem = setupSky(state, () => saveState(state));
+const nextWeek = document.getElementById('next-week');
+nextWeek.checked = !!state.nextWeek;
+nextWeek.onchange = () => {
+  state.nextWeek = nextWeek.checked;
+  lastCalendarKey = '';
+  saveState(state);
+};
 
 // Simulation offset (ms relative to real Date.now())
 let simOffsetMs = 0;
@@ -253,6 +264,14 @@ function updateCalendar(date) {
       <span class="day-num">${String(d.getDate()).padStart(2, '0')}</span>
     `;
     weekStripEl.appendChild(cell);
+    if (state.nextWeek) {
+      d.setDate(d.getDate() + 7);
+      const next = document.createElement('span');
+      next.className = 'next-date';
+      next.textContent = String(d.getDate()).padStart(2, '0');
+      next.setAttribute('aria-label', 'Próxima semana, ' + d.toLocaleDateString('es-AR'));
+      cell.append(next);
+    }
   }
 }
 
@@ -690,6 +709,7 @@ function tick(perfNow) {
   const displayDate = getDisplayDate();
   applyVisualState(displayDate);
   updateCalendar(displayDate);
+  updateSystem(displayDate);
   clockRenderer.render(displayDate, perfNow);
 
   if (activeModInstance) {

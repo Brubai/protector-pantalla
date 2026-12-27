@@ -383,6 +383,13 @@ export class ClockRenderer {
     ctx.arc(head.x, head.y, dotRadius, 0, Math.PI * 2);
     ctx.fill();
 
+    // Reserve the same measured space for the digits and their animation.
+    const strip = document.getElementById('usage-widget');
+    const clockDays = document.getElementById('clock-days');
+    const fullStrip = !strip.hidden && strip.parentElement === this.canvas.parentElement;
+    const digitBottom = fullStrip ? strip.offsetTop - 5 : ry + rh * (clockDays.hidden ? 1 : .845);
+    const lift = fullStrip ? Math.max(0, (ry + rh - digitBottom) / 2) : 0;
+    ctx.translate(0, -lift);
     // 3. Static non-blinking colon separator ":"
     ctx.font = fontSpec;
     ctx.textAlign = 'center';
@@ -411,7 +418,7 @@ export class ClockRenderer {
           ctx.fillStyle = textPrimary;
           ctx.fillText(digits[i], slot.cx, slot.cy + slot.h * 0.03);
         } else {
-          this.renderInPlacePixelDissolve(ctx, slot, tr, rawT, rgb, textPrimary, isNight);
+          this.renderInPlacePixelDissolve(ctx, slot, tr, rawT, rgb, textPrimary, isNight, digitBottom + lift);
         }
       }
     }
@@ -438,7 +445,7 @@ export class ClockRenderer {
     ctx.restore();
   }
 
-  renderInPlacePixelDissolve(ctx, slot, tr, rawT, rgb, textPrimary, isNight) {
+  renderInPlacePixelDissolve(ctx, slot, tr, rawT, rgb, textPrimary, isNight, digitBottom) {
     const step = tr.step;
     // Full seamless tile size (+0.4px overlap eliminates sub-pixel gaps so resting & settled
     // digits match the exact brightness of static vector digits with zero brightness pop).
@@ -446,10 +453,10 @@ export class ClockRenderer {
     const fineGrainSize = Math.max(1.3, step * 0.58);
 
     // Clip dispersing pixels cleanly inside the clock rectangle interior
-    const { rx, ry, rw, rh, fontSpec } = this.layout;
+    const { rx, ry, rw, fontSpec } = this.layout;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(rx + 2, ry + 2, rw - 4, rh - 4);
+    ctx.rect(rx + 2, ry + 2, rw - 4, Math.max(0, digitBottom - ry - 4));
     ctx.clip();
 
     // 1. Old digit: stays seamless & solid at rest (u = 0), then separates into fine

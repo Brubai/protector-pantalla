@@ -1,165 +1,102 @@
-/**
- * Simulated AI Agents Consumption Monitor Module (Prototype Demo).
- * Validates how future live telemetry modules fit into the right-hand modular slot.
- */
+﻿const dateTime = new Intl.DateTimeFormat('es-AR', {
+  day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+const percent = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
+
+function remainingTime(ms) {
+  const minutes = Math.ceil(ms / 60000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes / 60) % 24;
+  return days ? `${days} d ${hours} h` : `${hours} h ${minutes % 60} m`;
+}
+
 export function createAiAgentsModule() {
-  let rootEl = null;
-  let canvas = null;
-  let ctx = null;
-  let resizeObserver = null;
-  let tokEl = null;
-  let costEl = null;
-  let agentBars = [];
-
-  let width = 0;
-  let height = 0;
-  let dpr = 1;
-  let lastTick = 0;
-
-  const history = Array.from({ length: 36 }, (_, i) => 42 + Math.sin(i * 0.45) * 18 + Math.random() * 14);
-  const agents = [
-    { name: 'ORCA-CODER', state: 'RUN', pct: 68 },
-    { name: 'GEMINI-NEON', state: 'IDLE', pct: 34 },
-    { name: 'CLAUDE-REV', state: 'SYNC', pct: 81 }
-  ];
-
-  function resize() {
-    if (!canvas || !canvas.parentElement) return;
-    const rect = canvas.parentElement.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
-    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    width = rect.width;
-    height = rect.height;
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-  }
+  let root;
+  let fields;
+  let previous;
+  let previousProvider;
+  let nextRefresh;
 
   return {
     id: 'ai-agents',
-    title: 'MONITOR AGENTES IA',
+    title: 'CONSUMO IA',
     shortLabel: 'IA',
-    tag: 'DEMO SIMULADO',
+    tag: 'CUOTA SEMANAL',
 
     mount(container) {
-      rootEl = document.createElement('div');
-      rootEl.className = 'agents-wrap';
-      rootEl.innerHTML = `
+      root = document.createElement('div');
+      root.className = 'agents-wrap';
+      root.style.cssText = 'justify-content:center;gap:clamp(8px,4vh,28px);min-width:0';
+      root.innerHTML = `
+        <div class="agent-row" style="gap:clamp(5px,1.8vh,12px)">
+          <div class="agent-row-top" style="align-items:baseline">
+            <svg role="img" data-field="provider" class="usage-logo"><use></use></svg>
+            <strong data-field="used" style="font-size:clamp(24px,min(6vw,10vh),62px)"></strong>
+          </div>
+          <div class="agent-bar" style="height:clamp(5px,1.6vh,10px)">
+            <div class="agent-bar-fill" data-field="fill"></div>
+          </div>
+          <div class="agent-row-top">
+            <span data-field="label"></span>
+            <span class="agent-state" data-field="available"></span>
+          </div>
+        </div>
         <div class="agents-kpi-row">
           <div class="kpi-box">
-            <div class="kpi-k">TASA TOKENS</div>
-            <div class="kpi-v" data-kpi-tok>64.2 t/s</div>
+            <div class="kpi-k">REINICIO</div>
+            <div class="kpi-v" style="font-size:clamp(11px,1.8vw,18px)" data-field="reset"></div>
           </div>
           <div class="kpi-box">
-            <div class="kpi-k">CUOTA DIARIA</div>
-            <div class="kpi-v" data-kpi-quota>41%</div>
+            <div class="kpi-k">FALTAN</div>
+            <div class="kpi-v" style="font-size:clamp(11px,1.8vw,18px)" data-field="remaining"></div>
           </div>
         </div>
         <div class="agents-list">
-          ${agents
-            .map(
-              (a, i) => `
-            <div class="agent-row">
-              <div class="agent-row-top">
-                <span>${a.name}</span>
-                <span class="agent-state" data-agent-pct="${i}">${a.state} · ${a.pct}%</span>
-              </div>
-              <div class="agent-bar">
-                <div class="agent-bar-fill" data-agent-bar="${i}" style="width:${a.pct}%"></div>
-              </div>
-            </div>`
-            )
-            .join('')}
-        </div>
-        <div class="agents-spark-wrap">
-          <canvas aria-label="Gráfica simulada de consumo de tokens"></canvas>
+          <div class="agent-row-top">
+            <span class="agent-state">FUENTE</span>
+            <span data-field="source" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:74%"></span>
+          </div>
+          <div class="agent-row-top">
+            <span class="agent-state">ACTUALIZADO</span>
+            <span data-field="updated"></span>
+          </div>
         </div>
       `;
-      container.appendChild(rootEl);
-
-      tokEl = rootEl.querySelector('[data-kpi-tok]');
-      costEl = rootEl.querySelector('[data-kpi-quota]');
-      agentBars = agents.map((_, i) => ({
-        pctEl: rootEl.querySelector(`[data-agent-pct="${i}"]`),
-        barEl: rootEl.querySelector(`[data-agent-bar="${i}"]`)
-      }));
-
-      canvas = rootEl.querySelector('canvas');
-      ctx = canvas.getContext('2d');
-      resize();
-      resizeObserver = new ResizeObserver(resize);
-      resizeObserver.observe(canvas.parentElement);
+      fields = Object.fromEntries([...root.querySelectorAll('[data-field]')].map(el => [el.dataset.field, el]));
+      nextRefresh = 0;
+      container.appendChild(root);
     },
 
-    update(_state, _displayDate, perfNow) {
-      if (!ctx || width < 10) return;
+    update({ usage, provider }) {
+      // The clock's time simulator must not advance the provider's billing period.
+      const now = Date.now();
+      if (usage === previous && provider === previousProvider && now < nextRefresh) return;
+      previous = usage;
+      previousProvider = provider;
 
-      // Update simulated telemetry every 900ms
-      if (perfNow - lastTick > 900) {
-        lastTick = perfNow;
-        const nextVal = Math.max(12, Math.min(96, history[history.length - 1] + (Math.random() - 0.48) * 18));
-        history.push(nextVal);
-        if (history.length > 36) history.shift();
+      const reset = Date.parse(usage?.resetAt);
+      const updated = Date.parse(usage?.updatedAt);
+      const valid = usage?.provider === provider && Number.isFinite(usage?.percent) &&
+        usage.percent >= 0 && usage.percent <= 100;
+      const hasDate = Number.isFinite(reset);
+      const active = valid && (!hasDate || reset > now);
+      nextRefresh = active && hasDate ? Math.min(reset, now + 1000) : now + 1000;
 
-        tokEl.textContent = `${(nextVal * 1.15).toFixed(1)} t/s`;
-        const quota = Math.min(99, Math.round(38 + (nextVal / 96) * 9));
-        costEl.textContent = `${quota}%`;
-
-        agents.forEach((a, i) => {
-          a.pct = Math.max(10, Math.min(96, Math.round(a.pct + (Math.random() - 0.5) * 8)));
-          agentBars[i].pctEl.textContent = `${a.state} · ${a.pct}%`;
-          agentBars[i].barEl.style.width = `${a.pct}%`;
-        });
-      }
-
-      const cs = getComputedStyle(document.body);
-      const rgb = cs.getPropertyValue('--accent-rgb').trim() || '255, 176, 0';
-      const isNight = document.body.dataset.mode === 'night';
-
-      ctx.save();
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, width, height);
-
-      // Subtle horizontal guide lines
-      ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.08 : 0.12})`;
-      ctx.lineWidth = 1;
-      for (const f of [0.25, 0.5, 0.75]) {
-        const y = Math.round(height * f) + 0.5;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-        ctx.stroke();
-      }
-
-      // Sparkline path
-      const pad = 6;
-      const stepX = (width - pad * 2) / (history.length - 1);
-      ctx.beginPath();
-      history.forEach((val, idx) => {
-        const x = pad + idx * stepX;
-        const y = height - pad - (val / 100) * (height - pad * 2);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.65 : 0.9})`;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      // Subtle area fill
-      ctx.lineTo(pad + (history.length - 1) * stepX, height - pad);
-      ctx.lineTo(pad, height - pad);
-      ctx.closePath();
-      ctx.fillStyle = `rgba(${rgb}, ${isNight ? 0.06 : 0.12})`;
-      ctx.fill();
-
-      ctx.restore();
+      fields.provider.setAttribute('aria-label', provider);
+      fields.provider.firstElementChild.setAttribute('href', '#logo-' + provider);
+      fields.used.textContent = active ? `${percent.format(usage.percent)}%` : '—';
+      fields.fill.style.width = active ? `${usage.percent}%` : '0%';
+      fields.label.textContent = active ? 'CONSUMIDO' : valid ? 'CUOTA VENCIDA · ACTUALIZÁ LOS DATOS' : 'SIN DATOS · CONFIGURÁ EL CONSUMO EN AJUSTES';
+      fields.available.textContent = active ? `${percent.format(100 - usage.percent)}% DISPONIBLE` : '';
+      fields.reset.textContent = !active ? '—' : hasDate ? dateTime.format(reset).toUpperCase() : 'SIN FECHA';
+      fields.remaining.textContent = active && hasDate ? remainingTime(reset - now) : '—';
+      fields.source.textContent = valid && usage.source ? usage.source : '—';
+      fields.updated.textContent = valid && Number.isFinite(updated) ? dateTime.format(updated).toUpperCase() : '—';
     },
 
     unmount() {
-      if (resizeObserver) resizeObserver.disconnect();
-      if (rootEl && rootEl.parentElement) rootEl.parentElement.removeChild(rootEl);
-      rootEl = null;
-      canvas = null;
-      ctx = null;
+      root?.remove();
+      root = fields = previous = null;
     }
   };
 }

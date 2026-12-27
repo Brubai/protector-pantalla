@@ -1,4 +1,4 @@
-const CACHE_NAME = 'protector-pantalla-v4';
+const CACHE_NAME = 'protector-pantalla-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,9 @@ const ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './js/app.js',
+  './js/usage.js',
+  './js/sky.js',
+  './js/astronomy-2.1.19.min.js',
   './js/wake-lock.js',
   './js/clock-renderer.js',
   './js/solar-math.js',
@@ -32,7 +35,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+  if (event.request.method !== 'GET' || new URL(event.request.url).pathname.endsWith('/usage.json')) return;
   event.respondWith(
     fetch(event.request, { cache: 'no-cache' })
       .then((res) => {
