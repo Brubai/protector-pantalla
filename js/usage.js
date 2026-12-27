@@ -84,7 +84,7 @@ export function setupUsage(state, save) {
       const valid = record && !expired;
       const percent = valid ? Math.round(record.percent) + '%' : '—';
       const offline = record && !manual[name] && !connected;
-      row.querySelector('.usage-percent').textContent = percent;
+      row.querySelector('.usage-percent').textContent = offline ? percent + '\u00a0*' : percent;
       row.querySelector('.agent-bar-fill').style.width = valid ? record.percent + '%' : '0%';
       dots.classList.toggle('unknown', !Number.isFinite(days));
       [...dots.children].forEach((dot, i) => dot.classList.toggle('lit', i >= 7 - days));

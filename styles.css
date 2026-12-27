@@ -1069,7 +1069,7 @@ input[type="range"] {
 }
 .usage-row:not([hidden]) {
   display: grid;
-  grid-template-columns: auto minmax(16px,1fr) 5ch auto;
+  grid-template-columns: auto minmax(16px,1fr) 6ch auto;
   align-items: center;
   gap: clamp(5px,1vw,14px);
 }
@@ -1079,7 +1079,7 @@ input[type="range"] {
   height: auto;
   color: var(--accent);
 }
-.usage-percent { text-align: right; }
+.usage-percent { text-align: right; white-space: nowrap; }
 .usage-percent + .usage-days { margin-inline-start: 4px; }
 .usage-logo { width: clamp(22px, 8vh, 48px); height: clamp(22px, 8vh, 48px); color: var(--accent); }
 #usage-options:not([hidden]) {
@@ -1123,7 +1123,7 @@ input[type="range"] {
   padding-top: 3px;
 }
 #usage-widget.bars-only .usage-row:not([hidden]) {
-  grid-template-columns: auto minmax(16px,1fr) 5ch;
+  grid-template-columns: auto minmax(16px,1fr) 6ch;
 }
 #clock-days:not([hidden]) {
   position: absolute;
@@ -1180,7 +1180,7 @@ input[type="range"] {
   font-size: clamp(9px, 4.5cqh, 13px);
 }
 #clock-stage .usage-row:not([hidden]) {
-  grid-template-columns: 1.25em minmax(16px, 1fr) 5ch auto;
+  grid-template-columns: 1.25em minmax(16px, 1fr) 6ch auto;
   gap: clamp(4px, 1.4cqw, 8px);
 }
 #clock-stage .usage-row svg { width: 1.25em; }
