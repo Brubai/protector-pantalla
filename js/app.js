@@ -364,10 +364,12 @@ function resetHudAutoHide() {
 // Tap on viewport opens settings (unless dragging/swiping)
 let pointerDownPos = null;
 viewportEl.addEventListener('pointerdown', (e) => {
+  if (!e.isPrimary) return;
   pointerDownPos = { x: e.clientX, y: e.clientY, t: performance.now() };
 });
 
 viewportEl.addEventListener('pointerup', (e) => {
+  if (!e.isPrimary) return;
   if (!pointerDownPos) return;
   const dx = e.clientX - pointerDownPos.x;
   const dy = e.clientY - pointerDownPos.y;
@@ -379,7 +381,7 @@ viewportEl.addEventListener('pointerup', (e) => {
 
   // Swipe inside right module pane switches module!
   const inModulePane = Boolean(e.target.closest('#module-pane'));
-  if (inModulePane && dt < 650 && (Math.abs(dx) > 42 || Math.abs(dy) > 42)) {
+  if (inModulePane && !e.target.closest('.solar-canvas-wrap') && dt < 650 && (Math.abs(dx) > 42 || Math.abs(dy) > 42)) {
     const dir = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 1 : -1) : (dy < 0 ? 1 : -1);
     selectModule(registry.nextId(state.activeModule, dir));
     return;

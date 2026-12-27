@@ -549,10 +549,16 @@ body[data-mode="night"] .status-dot {
 }
 
 .solar-canvas-wrap canvas {
+  touch-action: none;
+  cursor: grab;
   width: 100%;
   height: 100%;
   display: block;
 }
+
+.solar-canvas-wrap canvas:active { cursor: grabbing; }
+#solar-compass[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+#solar-status { font-size: 11px; color: var(--text-muted); margin: 8px 0; }
 
 .solar-footer {
   flex: 0 0 auto;

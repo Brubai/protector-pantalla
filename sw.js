@@ -1,4 +1,4 @@
-const CACHE_NAME = 'protector-pantalla-v3';
+const CACHE_NAME = 'protector-pantalla-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const ASSETS = [
   './js/solar-math.js',
   './js/modules/registry.js',
   './js/modules/solar-module.js',
+  './js/modules/solar-view.js',
   './js/modules/ai-agents-module.js',
   './js/modules/starmap-module.js'
 ];

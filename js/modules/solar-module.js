@@ -1,3 +1,4 @@
+import { createSolarView } from './solar-view.js';
 import { getSolarPosition, getDailySolarSummary, formatTime12h } from '../solar-math.js';
 
 const DEG = Math.PI / 180;
@@ -201,6 +202,8 @@ export function createSolarModule() {
 
   let cachedKey = '';
   let cachedSummary = null;
+  let view;
+  let yaw, tilt;
 
   function resize() {
     if (!canvas || !canvas.parentElement) return;
@@ -214,9 +217,6 @@ export function createSolarModule() {
   }
 
   function project(altDeg, azDeg, cx, cy, R) {
-    const yaw = 194 * DEG;
-    const tilt = 28 * DEG;
-
     const alt = altDeg * DEG;
     const az = azDeg * DEG;
 
@@ -263,6 +263,7 @@ export function createSolarModule() {
       container.appendChild(rootEl);
 
       canvas = rootEl.querySelector('canvas');
+      view = createSolarView(canvas);
       ctx = canvas.getContext('2d');
       resize();
       resizeObserver = new ResizeObserver(resize);
@@ -288,10 +289,12 @@ export function createSolarModule() {
       ctx.clearRect(0, 0, width, height);
 
       // Leave clean breathing room on left & right so sunrise/sunset times sit OUTSIDE the horizon ellipse
+      yaw = view.heading() * DEG;
+      tilt = view.tilt * DEG;
       const R = Math.max(44, Math.min((width - 134) * 0.5, height * 0.42));
       const cx = width * 0.5;
-      const cy = height * 0.62;
-      const horizonEllipse = { cx, cy, rx: R, ry: R * Math.sin(28 * DEG) };
+      const cy = Math.min(height * 0.62, height - R * 1.15 * Math.sin(tilt) - 24);
+      const horizonEllipse = { cx, cy, rx: R, ry: R * Math.sin(tilt) };
 
       const curvePoints = [];
       const obstacleBoxes = [];
@@ -628,6 +631,7 @@ export function createSolarModule() {
     },
 
     unmount() {
+      view.dispose();
       if (resizeObserver) resizeObserver.disconnect();
       if (rootEl && rootEl.parentElement) rootEl.parentElement.removeChild(rootEl);
       rootEl = null;
