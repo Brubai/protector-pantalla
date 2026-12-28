@@ -14,13 +14,13 @@ export function createAiAgentsModule() {
   let fields;
   let previous;
   let previousProvider;
-  let nextRefresh;
+  let previousSecond;
 
   return {
     id: 'ai-agents',
     title: 'CONSUMO IA',
     shortLabel: 'IA',
-    tag: 'CUOTA SEMANAL',
+    tag: 'CUOTA POR CICLO',
 
     mount(container) {
       root = document.createElement('div');
@@ -62,16 +62,17 @@ export function createAiAgentsModule() {
         </div>
       `;
       fields = Object.fromEntries([...root.querySelectorAll('[data-field]')].map(el => [el.dataset.field, el]));
-      nextRefresh = 0;
+      previousSecond = null;
       container.appendChild(root);
     },
 
-    update({ usage, provider }) {
-      // The clock's time simulator must not advance the provider's billing period.
-      const now = Date.now();
-      if (usage === previous && provider === previousProvider && now < nextRefresh) return;
+    update({ usage, provider }, displayDate = new Date()) {
+      const now = +displayDate;
+      const second = Math.floor(now / 1000);
+      if (usage === previous && provider === previousProvider && second === previousSecond) return;
       previous = usage;
       previousProvider = provider;
+      previousSecond = second;
 
       const reset = Date.parse(usage?.resetAt);
       const updated = Date.parse(usage?.updatedAt);
@@ -80,9 +81,10 @@ export function createAiAgentsModule() {
       const hasDate = Number.isFinite(reset);
       const active = valid && (!hasDate || reset > now);
       const used = active ? Math.round(usage.percent) : 0;
-      nextRefresh = active && hasDate ? Math.min(reset, now + 1000) : now + 1000;
 
-      fields.provider.setAttribute('aria-label', provider);
+      const providerButton = [...document.querySelectorAll('#providers [data-provider]')]
+        .find(button => button.dataset.provider === provider);
+      fields.provider.setAttribute('aria-label', providerButton?.textContent ?? provider);
       fields.provider.firstElementChild.setAttribute('href', '#logo-' + provider);
       fields.used.textContent = active ? `${used}%` : '—';
       fields.fill.style.width = active ? `${usage.percent}%` : '0%';

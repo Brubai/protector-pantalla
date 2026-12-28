@@ -102,7 +102,6 @@ function formatMinutesLabel(totalMins) {
 // ---------- Boot Application ----------
 
 const state = loadState();
-setupUsage(state, () => saveState(state));
 const updateSystem = setupSky(state, () => saveState(state));
 const nextWeek = document.getElementById('next-week');
 nextWeek.checked = !!state.nextWeek;
@@ -119,6 +118,8 @@ let isSimulated = false;
 function getDisplayDate() {
   return new Date(Date.now() + simOffsetMs);
 }
+
+const renderUsage = setupUsage(state, () => saveState(state), getDisplayDate);
 
 // DOM References
 const viewportEl = document.getElementById('viewport');
@@ -147,6 +148,8 @@ const btnFullscreen = document.getElementById('btn-fullscreen');
 const btnTopFullscreen = document.getElementById('btn-top-fullscreen');
 const timeSlider = document.getElementById('time-slider');
 const timeSliderLabel = document.getElementById('time-slider-label');
+const simulationDateLabel = document.getElementById('sim-date');
+const simulationDateFormat = new Intl.DateTimeFormat('es-AR', { dateStyle: 'medium' });
 const btnTestMinute = document.getElementById('btn-test-minute');
 const btnResetTime = document.getElementById('btn-reset-time');
 const modeSegmented = document.getElementById('mode-segmented');
@@ -345,10 +348,7 @@ function openHud() {
   hudBackdropEl.classList.remove('hidden');
   hudDrawerEl.classList.remove('hidden');
 
-  const d = getDisplayDate();
-  const minsOfDay = d.getHours() * 60 + d.getMinutes();
-  timeSlider.value = String(minsOfDay);
-  timeSliderLabel.textContent = isSimulated ? formatMinutesLabel(minsOfDay) : 'REAL';
+  syncSimulator();
   syncHudInputs();
   resetHudAutoHide();
 }
@@ -420,41 +420,40 @@ hudDrawerEl.addEventListener('input', resetHudAutoHide);
 hudDrawerEl.addEventListener('keydown', resetHudAutoHide);
 document.getElementById('hud-content').addEventListener('scroll', resetHudAutoHide, { passive: true });
 
-// Time Simulator Slider (0..1439 minutes of day)
+function syncSimulator() {
+  const date = getDisplayDate();
+  const minutes = date.getHours() * 60 + date.getMinutes();
+  timeSlider.value = String(minutes);
+  timeSliderLabel.textContent = isSimulated ? formatMinutesLabel(minutes) : 'REAL';
+  simulationDateLabel.textContent = simulationDateFormat.format(date);
+}
+
+function setSimulationOffset(offset) {
+  simOffsetMs = offset;
+  isSimulated = offset !== 0;
+  syncSimulator();
+  renderUsage();
+}
+
 timeSlider.addEventListener('input', () => {
-  const targetMins = Number(timeSlider.value);
-  const now = new Date();
-  const target = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    Math.floor(targetMins / 60),
-    targetMins % 60,
-    now.getSeconds(),
-    now.getMilliseconds()
-  );
-  simOffsetMs = target.getTime() - now.getTime();
-  isSimulated = true;
-  timeSliderLabel.textContent = formatMinutesLabel(targetMins);
+  const minutes = Number(timeSlider.value);
+  const now = Date.now();
+  const target = new Date(now + simOffsetMs);
+  target.setHours(Math.floor(minutes / 60), minutes % 60);
+  setSimulationOffset(+target - now);
 });
 
-// Trigger +1 minute step to test per-digit pixel disintegration immediately
-btnTestMinute.addEventListener('click', () => {
-  simOffsetMs += 60000;
-  isSimulated = true;
-  const d = getDisplayDate();
-  const minsOfDay = d.getHours() * 60 + d.getMinutes();
-  timeSlider.value = String(minsOfDay);
-  timeSliderLabel.textContent = formatMinutesLabel(minsOfDay);
+document.querySelectorAll('[data-sim-days]').forEach(button => {
+  button.addEventListener('click', () => {
+    const now = Date.now();
+    const target = new Date(now + simOffsetMs);
+    target.setDate(target.getDate() + Number(button.dataset.simDays));
+    setSimulationOffset(+target - now);
+  });
 });
 
-btnResetTime.addEventListener('click', () => {
-  simOffsetMs = 0;
-  isSimulated = false;
-  const d = getDisplayDate();
-  timeSlider.value = String(d.getHours() * 60 + d.getMinutes());
-  timeSliderLabel.textContent = 'REAL';
-});
+btnTestMinute.addEventListener('click', () => setSimulationOffset(simOffsetMs + 60000));
+btnResetTime.addEventListener('click', () => setSimulationOffset(0));
 
 // Mode Switcher
 modeSegmented.addEventListener('click', (e) => {
@@ -629,8 +628,7 @@ window.addEventListener('keydown', (e) => {
     if (hudOpen) closeHud();
     else openHud();
   } else if (e.key === 'm' || e.key === 'M') {
-    simOffsetMs += 60000;
-    isSimulated = true;
+    setSimulationOffset(simOffsetMs + 60000);
   } else if (e.key === 'ArrowRight') {
     selectModule(registry.nextId(state.activeModule, 1));
   } else if (e.key === 'ArrowLeft') {

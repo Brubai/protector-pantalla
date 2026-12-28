@@ -1081,8 +1081,15 @@ input[type="range"] {
   #btn-close-hud { min-width: 36px; }
 }
 
-/* Weekly quota stays aligned with the calendar's lower edge. */
+/* Quota rows share the same columns and divide the reset meter into weeks. */
+#usage-widget, #clock-days {
+  --reset-height: clamp(5px, .8vw, 9px);
+  --reset-reference-width: calc(7 * var(--reset-height) + 6 * clamp(3px, .48vw, 7px));
+}
 #usage-widget:not([hidden]) {
+  --usage-logo-size: clamp(14px, 4vh, 22px);
+  --previous-usage-gap: clamp(5px, 1vw, 14px);
+  --usage-gap: calc(var(--previous-usage-gap) / 2);
   display: grid;
   gap: clamp(3px, 1vh, 7px);
   padding-top: clamp(4px, 1.5vh, 8px);
@@ -1090,11 +1097,14 @@ input[type="range"] {
   font-size: clamp(9px,1.3vw,13px);
   color: var(--text-primary);
 }
+#usage-widget:has(.usage-days[data-label]) { --usage-label-size: calc(4ch + 4px); }
 .usage-row:not([hidden]) {
+  --old-bar-width: calc(100% - var(--usage-logo-size) - 6ch - var(--reset-reference-width)
+    - 3 * var(--previous-usage-gap) - 4px - var(--usage-label-size, 0px));
   display: grid;
-  grid-template-columns: auto minmax(16px,1fr) 6ch auto;
+  grid-template-columns: var(--usage-logo-size) minmax(16px, calc(var(--old-bar-width) / 2)) 6ch minmax(0, 1fr);
   align-items: center;
-  gap: clamp(5px,1vw,14px);
+  gap: var(--usage-gap);
 }
 .usage-row svg, #usage-options svg {
   width: clamp(14px,4vh,22px);
@@ -1102,7 +1112,7 @@ input[type="range"] {
   height: auto;
   color: var(--accent);
 }
-.usage-percent { text-align: right; white-space: nowrap; }
+.usage-percent { text-align: start; white-space: nowrap; }
 .usage-percent + .usage-days { margin-inline-start: 4px; }
 .usage-logo { width: clamp(22px, 8vh, 48px); height: clamp(22px, 8vh, 48px); color: var(--accent); }
 #usage-options:not([hidden]) {
@@ -1120,20 +1130,42 @@ input[type="range"] {
   font-size: 11px;
 }
 #usage-options input { accent-color: var(--accent); margin: 0; }
-.usage-days { display: flex; gap: clamp(3px,.48vw,7px); }
-.usage-days i {
-  width: clamp(5px,.8vw,9px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  border: 1px solid var(--text-dim);
+.usage-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
-.usage-days i.lit { background: var(--accent); border-color: var(--accent); }
+.usage-days[data-label]::after {
+  content: attr(data-label);
+  flex: none;
+  width: 4ch;
+  white-space: nowrap;
+  text-align: right;
+}
+.reset-meter {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: var(--reset-height);
+  gap: 1px;
+}
+#clock-days .reset-meter { flex: none; width: var(--reset-reference-width); }
+.reset-meter i {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 1px;
+  border: 1px solid var(--text-dim);
+  background: linear-gradient(to left, var(--accent) var(--remaining, 0%), transparent var(--remaining, 0%));
+}
 .usage-days.unknown { opacity: .45; }
 #usage-status, #usage-config, #usage-connection { font-size: 11px; color: #bbc0c9; }
 #usage-config summary, #usage-connection summary { cursor: pointer; }
+.usage-source:not([hidden]) { display: inline-block; color: var(--accent); margin-top: 6px; }
 #usage-form, #usage-connection-form { display: grid; gap: 6px; margin-top: 8px; }
 #usage-form input, #usage-server-url { color-scheme: dark; font: inherit; max-width: 100%; }
-#providers button { flex: 1; }
+#providers { flex-wrap: wrap; }
+#providers button { flex: 1 0 auto; }
 
 .day-cell:has(.next-date) { padding-block: clamp(4px,1.3vh,9px); }
 .next-date {
@@ -1146,15 +1178,17 @@ input[type="range"] {
   padding-top: 3px;
 }
 #usage-widget.bars-only .usage-row:not([hidden]) {
-  grid-template-columns: auto minmax(16px,1fr) 6ch;
+  grid-template-columns: var(--usage-logo-size) minmax(16px,1fr) 6ch;
 }
 #clock-days:not([hidden]) {
   position: absolute;
   bottom: 10%;
   width: 88%;
   display: flex;
+  flex-wrap: wrap;
+  row-gap: 2px;
   justify-content: center;
-  gap: 5%;
+  column-gap: 3%;
   pointer-events: none;
 }
 #clock-days > div:not([hidden]) {
@@ -1194,11 +1228,15 @@ input[type="range"] {
   .module-pane:has(> #orrery:not([hidden], .orrery-corner)) .kpi-box { padding-block: 2px; }
   .module-pane:has(> #orrery:not([hidden], .orrery-corner)) .agent-row { gap: 2px !important; }
   #clock-days { gap: 3%; }
-  #clock-days .usage-days { gap: 2px; }
+  #clock-days { --reset-reference-width: calc(7 * var(--reset-height) + 12px); }
 }
 
 .clock-stage { container-type: size; }
 #clock-stage #usage-widget:not([hidden]) {
+  --usage-logo-size: 1.25em;
+  --previous-usage-gap: clamp(4px, 1.4cqw, 8px);
+  --reset-height: clamp(4px, 2.8cqh, 9px);
+  --reset-reference-width: calc(7 * var(--reset-height) + 6 * clamp(2px, 1.2cqw, 5px));
   position: absolute;
   bottom: max(13px, 8%);
   width: min(83%, 340px);
@@ -1208,12 +1246,4 @@ input[type="range"] {
   pointer-events: none;
   font-size: clamp(9px, 4.5cqh, 13px);
 }
-#clock-stage .usage-row:not([hidden]) {
-  grid-template-columns: 1.25em minmax(16px, 1fr) 6ch auto;
-  gap: clamp(4px, 1.4cqw, 8px);
-}
 #clock-stage .usage-row svg { width: 1.25em; }
-#clock-stage .usage-days {
-  gap: clamp(2px, 1.2cqw, 5px);
-}
-#clock-stage .usage-row .usage-days i { width: clamp(4px, 2.8cqh, 9px); }

@@ -47,6 +47,7 @@ export function setupSky(state, save) {
     ['sky-north-arrow', 'skyNorthArrow', false],
     ['sky-initials', 'skyInitials', false],
     ['sky-solar-times', 'skySolarTimes', true],
+    ['sky-sun-line', 'skySunLine', true],
     ['system-icon-large', 'systemIconLarge', true]
   ];
   for (const [id, setting, initial] of displayOptions) {

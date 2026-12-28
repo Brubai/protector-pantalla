@@ -355,11 +355,12 @@ export function createSolarModule() {
       const northArrow = state.skyNorthArrow;
       const initials = state.skyInitials;
       const showSolarTimes = state.skySolarTimes !== false;
+      const showSunLine = state.skySunLine !== false;
       // Only the camera needs animation at frame rate. Keep static sky views
       // on the canvas between ticks, including during clock animations.
       const frame = [dayKey, Math.floor(+displayDate / 1000), yaw, tilt,
         document.body.dataset.mode, document.body.dataset.accent, state.skyBodies, motion,
-        northArrow, initials, showSolarTimes].join('|');
+        northArrow, initials, showSolarTimes, showSunLine].join('|');
       if (frame === lastFrame) return;
       lastFrame = frame;
 
@@ -621,7 +622,20 @@ export function createSolarModule() {
       const pFoot = project(0, pos.az, cx, cy, R * Math.cos(pos.alt * DEG));
       const sunR = pos.isDay ? (isNight ? 4.2 : 5.2) : 4.2;
 
-      segments.push({ ax: cx, ay: cy, bx: pSun.x, by: pSun.y });
+      if (showSunLine) {
+        segments.push({ ax: cx, ay: cy, bx: pSun.x, by: pSun.y });
+        ctx.save();
+        ctx.strokeStyle = `rgba(${rgb}, ${pos.isDay
+          ? (isNight ? 0.55 : 0.88)
+          : (isNight ? 0.28 : 0.35)})`;
+        ctx.lineWidth = pos.isDay ? 1.3 : 1;
+        if (!pos.isDay) ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(pSun.x, pSun.y);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       if (pos.isDay) {
         ctx.save();
@@ -633,13 +647,6 @@ export function createSolarModule() {
         ctx.lineTo(pFoot.x, pFoot.y);
         ctx.stroke();
         ctx.restore();
-
-        ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.55 : 0.88})`;
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(pSun.x, pSun.y);
-        ctx.stroke();
 
         if (!isNight) {
           const grad = ctx.createRadialGradient(pSun.x, pSun.y, 1, pSun.x, pSun.y, 14);
@@ -659,16 +666,6 @@ export function createSolarModule() {
         ctx.lineWidth = 1.2;
         ctx.stroke();
       } else {
-        ctx.save();
-        ctx.strokeStyle = `rgba(${rgb}, ${isNight ? 0.28 : 0.35})`;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([2, 3]);
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(pSun.x, pSun.y);
-        ctx.stroke();
-        ctx.restore();
-
         ctx.fillStyle = '#000000';
         ctx.beginPath();
         ctx.arc(pSun.x, pSun.y, sunR, 0, Math.PI * 2);

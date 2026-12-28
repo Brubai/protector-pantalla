@@ -1,6 +1,8 @@
 ﻿"""Local clock + weekly usage. Run python usage_server.py [--bind LAN_IP]."""
 import argparse
+import asyncio
 import json
+import math
 import os
 import re
 import secrets
@@ -67,18 +69,50 @@ def antigravity():
             if bucket["id"] == "gemini-weekly":
                 name, source = "Antigravity", "Antigravity · Gemini"
             elif bucket["id"] == "3p-weekly":
-                name, source = "Claude", "Antigravity · Claude + GPT"
+                name, source = "AntigravityShared", "Antigravity · Claude + GPT"
             else:
                 continue
             result[name] = dict(percent=round(100 * (1 - bucket["remaining_fraction"]), 1),
                                 resetAt=bucket.get("reset_time"), updatedAt=iso(time.time()), source=source)
+            if name == "AntigravityShared":
+                # Clients published before the Claude account option used this key.
+                result["Claude"] = result[name]
     return result
+
+
+def copilot_quota():
+    """Read the signed-in Copilot account when its optional SDK is installed."""
+    try:
+        from copilot import CopilotClient
+        from copilot.rpc import AccountGetQuotaRequest
+    except ImportError:
+        return {}
+
+    async def read():
+        async with CopilotClient(mode="coding-agent") as client:
+            return await client.rpc.account.get_quota(AccountGetQuotaRequest())
+
+    try:
+        result = asyncio.run(asyncio.wait_for(read(), timeout=15))
+        # The installed SDK exposes monthly premium interactions as a snapshot.
+        quota = result.quota_snapshots.get("premium_interactions")
+        if not quota or quota.is_unlimited_entitlement:
+            return {}
+        remaining = quota.remaining_percentage
+        if not isinstance(remaining, (int, float)) or not math.isfinite(remaining) or not 0 <= remaining <= 100:
+            return {}
+        return {"Copilot": dict(percent=round(100 - remaining, 1), resetAt=quota.reset_date,
+                                updatedAt=iso(time.time()), source="GitHub Copilot · cuota mensual")}
+    except Exception as exc:
+        # SDK errors may contain account information. Keep only the error type.
+        print("Sin lectura de Copilot:", type(exc).__name__, flush=True)
+        return {}
 
 
 def refresh(server):
     while True:
         readings = {}
-        for fetch in (codex, antigravity):
+        for fetch in (codex, antigravity, copilot_quota):
             try:
                 data = fetch()
                 if data:

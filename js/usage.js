@@ -21,10 +21,28 @@ function parseLocalServer(value) {
   }
 }
 
-export function setupUsage(state, save) {
+export function setupUsage(state, save, getDisplayDate = () => new Date()) {
   const buttons = [...byId('providers').querySelectorAll('button')];
-  const names = buttons.map(button => button.textContent);
+  const labels = new Map(buttons.map(button => [button.dataset.provider, button.textContent]));
+  const names = [...labels.keys()];
+  const migrateProvider = name => name === 'Claude' ? 'AntigravityShared' : name;
+  let migrated = false;
+  if (state.provider === 'Claude') {
+    state.provider = migrateProvider(state.provider);
+    migrated = true;
+  }
+  if (Array.isArray(state.widgetProviders) && state.widgetProviders.includes('Claude')) {
+    state.widgetProviders = [...new Set(state.widgetProviders.map(migrateProvider))];
+    migrated = true;
+  }
   const toggle = byId('usage-toggle');
+  const showDays = byId('show-reset-days');
+  showDays.checked = !!state.showResetDays;
+  showDays.onchange = () => {
+    state.showResetDays = showDays.checked;
+    render();
+    save();
+  };
   const widget = byId('usage-widget');
   const clockDays = byId('clock-days');
   const panel = widget.parentElement;
@@ -40,13 +58,19 @@ export function setupUsage(state, save) {
   const input = byId('usage-input');
   const reset = byId('usage-reset');
   const manual = state.manualUsage ??= {};
+  if (manual.Claude) {
+    manual.AntigravityShared ??= { ...manual.Claude, provider: 'AntigravityShared' };
+    delete manual.Claude;
+    migrated = true;
+  }
+  if (migrated) save();
   if (!names.includes(state.provider)) state.provider = names[0];
   toggle.checked = state.showUsage ?? true;
   const selected = Array.isArray(state.widgetProviders) ? state.widgetProviders : [state.provider];
   const rows = names.map(name => {
     const icon = `<svg aria-hidden="true"><use href="#logo-${name}"></use></svg>`;
     const option = document.createElement('label');
-    option.innerHTML = `<input type="checkbox">${icon}${name}`;
+    option.innerHTML = `<input type="checkbox">${icon}${labels.get(name)}`;
     const check = option.querySelector('input');
     check.checked = selected.includes(name);
     options.append(option);
@@ -57,7 +81,10 @@ export function setupUsage(state, save) {
       <div class="agent-bar"><div class="agent-bar-fill"></div></div>
       <span class="usage-percent"></span><span class="usage-days"></span>`;
     const dots = row.querySelector('.usage-days');
-    dots.replaceChildren(...Array.from({length: 7}, () => document.createElement('i')));
+    const meter = document.createElement('span');
+    meter.className = 'reset-meter';
+    meter.replaceChildren(...Array.from({length: 4}, () => document.createElement('i')));
+    dots.append(meter);
     widget.append(row);
     check.onchange = () => {
       state.widgetProviders = rows.filter(item => item.check.checked).map(item => item.name);
@@ -68,7 +95,7 @@ export function setupUsage(state, save) {
     group.innerHTML = icon;
     group.setAttribute('role', 'img');
     clockDays.append(group);
-    return {name, check, row, dots, group};
+    return {name, check, row, dots, meter, group};
   });
   let readings = {};
   let connected = false;
@@ -88,7 +115,7 @@ export function setupUsage(state, save) {
     state.usage = manual[provider] || readings[provider] || null;
     options.hidden = !toggle.checked;
     widget.hidden = !toggle.checked || !rows.some(item => item.check.checked);
-    const now = Date.now();
+    const now = +getDisplayDate();
     const split = state.usageLocation === 'days';
     const full = state.usageLocation === 'clock';
     const host = full ? byId('clock-stage') : panel;
@@ -100,7 +127,7 @@ export function setupUsage(state, save) {
     });
     clockDays.hidden = widget.hidden || !split;
     widget.classList.toggle('bars-only', split);
-    for (const {name, check, row, dots, group} of rows) {
+    for (const {name, check, row, dots, meter, group} of rows) {
       const parent = split ? group : row;
       if (dots.parentElement !== parent) parent.append(dots);
       group.hidden = !check.checked;
@@ -108,27 +135,44 @@ export function setupUsage(state, save) {
       const record = manual[name] || readings[name];
       const end = Date.parse(record?.resetAt);
       const expired = end <= now;
-      const days = Math.min(7, Math.max(0, Math.ceil((end - now) / DAY)));
+      const days = Math.max(0, Math.ceil((end - now) / DAY));
       const valid = record && !expired;
       const percent = valid ? Math.round(record.percent) + '%' : '—';
       const offline = record && !manual[name] && !connected;
       row.querySelector('.usage-percent').textContent = offline ? percent + '\u00a0*' : percent;
       row.querySelector('.agent-bar-fill').style.width = valid ? record.percent + '%' : '0%';
       dots.classList.toggle('unknown', !Number.isFinite(days));
-      [...dots.children].forEach((dot, i) => dot.classList.toggle('lit', i >= 7 - days));
+      // The final three segments are seven days each. The first absorbs the
+      // extra days in Copilot's calendar month.
+      let firstSpan = 7;
+      if (name === 'Copilot' && Number.isFinite(end)) {
+        const lastCycleDay = new Date(end - 1);
+        const monthEnd = new Date(Date.UTC(lastCycleDay.getUTCFullYear(), lastCycleDay.getUTCMonth() + 1, 0));
+        firstSpan = monthEnd.getUTCDate() - 21;
+      }
+      [...meter.children].forEach((segment, i) => {
+        const span = i === 0 ? firstSpan : 7;
+        const remaining = Number.isFinite(days) ? days - (3 - i) * 7 : 0;
+        const fraction = Math.max(0, Math.min(1, remaining / span));
+        segment.style.setProperty('--remaining', `${fraction * 100}%`);
+      });
+      if (showDays.checked) dots.dataset.label = Number.isFinite(days) ? `${days} d` : '—';
+      else delete dots.dataset.label;
       const time = expired ? 'Ciclo vencido' : Number.isFinite(days)
         ? days === 1 ? 'Falta 1 día o menos' : 'Faltan ' + days + ' días'
         : 'Sin fecha de reinicio';
       const detail = record
         ? record.source + ' · ' + percent + ' · ' + time + (offline ? ' · última lectura sin conexión' : '')
-        : 'Sin datos. Usá el servidor local o ingresá la cuota.';
-      row.title = name + ' · ' + detail;
+        : name === 'ClaudeAccount'
+          ? 'Ingresá el porcentaje usado y el reinicio semanal de tu cuenta de Claude.'
+          : 'Sin datos. Usá el servidor local o ingresá la cuota.';
+      row.title = labels.get(name) + ' · ' + detail;
       row.setAttribute('aria-label', row.title);
       group.setAttribute('aria-label', row.title);
       if (name === provider) status.textContent = detail;
     }
     buttons.forEach(button => {
-      const active = button.textContent === provider;
+      const active = button.dataset.provider === provider;
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     });
@@ -136,6 +180,7 @@ export function setupUsage(state, save) {
 
   function select(name) {
     state.provider = name;
+    byId('claude-usage-source').hidden = name !== 'ClaudeAccount';
     const entry = manual[name];
     input.value = entry?.percent ?? '';
     reset.value = '';
@@ -146,14 +191,16 @@ export function setupUsage(state, save) {
     }
     render();
   }
-  buttons.forEach(button => button.onclick = () => { select(button.textContent); save(); });
+  buttons.forEach(button => button.onclick = () => { select(button.dataset.provider); save(); });
   toggle.onchange = () => { state.showUsage = toggle.checked; render(); save(); };
   reset.oninput = () => reset.setCustomValidity('');
   byId('usage-form').onsubmit = event => {
     event.preventDefault();
     const end = new Date(reset.value);
-    if (+end <= Date.now() || +end > Date.now() + 7 * DAY) {
-      reset.setCustomValidity('Elegí un reinicio dentro de los próximos siete días.');
+    const cycleDays = state.provider === 'Copilot' ? 31 : 7;
+    const now = Date.now();
+    if (!Number.isFinite(+end) || +end <= now || +end > now + cycleDays * DAY) {
+      reset.setCustomValidity(`Elegí un reinicio dentro de los próximos ${cycleDays} días.`);
       reset.reportValidity();
       return;
     }
@@ -219,7 +266,7 @@ export function setupUsage(state, save) {
       if (activeRequest !== request) return;
       const next = {};
       for (const provider of names) {
-        const r = data[provider];
+        const r = data[provider] ?? (provider === 'AntigravityShared' ? data.Claude : null);
         if (!Number.isFinite(r?.percent) || r.percent < 0 || r.percent > 100 ||
           !Number.isFinite(Date.parse(r.updatedAt)) ||
           (r.resetAt != null && !Number.isFinite(Date.parse(r.resetAt)))) continue;
@@ -247,4 +294,5 @@ export function setupUsage(state, save) {
   setInterval(refresh, 60000);
   setInterval(render, 15000);
   document.addEventListener('visibilitychange', refresh);
+  return render;
 }
