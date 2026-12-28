@@ -113,11 +113,14 @@ function placeLabelNearAnchor({
   segments,
   sunCircle,
   horizonEllipse,
-  bodyLabel = false
+  bodyLabel = false,
+  initialRadius = null
 }) {
   const angleOffsetsDeg = [0, -18, 18, -38, 38, -62, 62, -90, 90, -125, 125, 160, 180];
-  const clearances = [6, 10, 15, 21, 28, 36];
-  if (bodyLabel) clearances.push(46, 58, 72, 88);
+  const clearances = initialRadius === null
+    ? [6, 10, 15, 21, 28, 36]
+    : [2, 4, 7, 11, 16, 24].map(gap => initialRadius + gap);
+  if (bodyLabel && initialRadius === null) clearances.push(46, 58, 72, 88);
 
   let best = null;
   let bestScore = Infinity;
@@ -131,7 +134,8 @@ function placeLabelNearAnchor({
       // Position box so its edge sits at `clearance` away from anchor along (ux, uy)
       const halfDiagX = (textW * 0.5) * Math.abs(ux);
       const halfDiagY = (textH * 0.5) * Math.abs(uy);
-      const centerDist = clearance + Math.hypot(halfDiagX, halfDiagY);
+      const edgeDistance = initialRadius === null ? Math.hypot(halfDiagX, halfDiagY) : halfDiagX + halfDiagY;
+      const centerDist = clearance + edgeDistance;
 
       const cx = anchor.x + ux * centerDist;
       const cy = anchor.y + uy * centerDist;
@@ -144,7 +148,7 @@ function placeLabelNearAnchor({
         cy
       };
 
-      let score = clearance * 1.4 + Math.abs(degOff) * 0.22;
+      let score = clearance * 1.4 + Math.abs(degOff) * (initialRadius === null ? 0.22 : 0.035);
 
       // 1. Canvas boundary clipping (strict penalty)
       if (
@@ -180,9 +184,11 @@ function placeLabelNearAnchor({
       // 3. Overlap with previously placed labels or cardinal letters
       if (bodyLabel) {
         if (obstacleBoxes.some(ob => boxesOverlap(box, ob, 2))) continue;
-        const leader = { ax: anchor.x, ay: anchor.y, bx: box.cx, by: box.cy };
-        for (const ob of obstacleBoxes) {
-          if (!ob.marker && segmentNearBox(leader, ob, 1)) score += 90;
+        if (initialRadius === null) {
+          const leader = { ax: anchor.x, ay: anchor.y, bx: box.cx, by: box.cy };
+          for (const ob of obstacleBoxes) {
+            if (!ob.marker && segmentNearBox(leader, ob, 1)) score += 90;
+          }
         }
       } else {
         for (const ob of obstacleBoxes) {
@@ -346,10 +352,14 @@ export function createSolarModule() {
       tilt = view.tilt * DEG;
       const selected = BODIES.filter(body => state.skyBodies?.includes(body.name));
       const motion = state.skyMotion ?? 'path';
+      const northArrow = state.skyNorthArrow;
+      const initials = state.skyInitials;
+      const showSolarTimes = state.skySolarTimes !== false;
       // Only the camera needs animation at frame rate. Keep static sky views
       // on the canvas between ticks, including during clock animations.
       const frame = [dayKey, Math.floor(+displayDate / 1000), yaw, tilt,
-        document.body.dataset.mode, document.body.dataset.accent, state.skyBodies, motion].join('|');
+        document.body.dataset.mode, document.body.dataset.accent, state.skyBodies, motion,
+        northArrow, initials, showSolarTimes].join('|');
       if (frame === lastFrame) return;
       lastFrame = frame;
 
@@ -474,15 +484,31 @@ export function createSolarModule() {
         { lbl: 'S', az: 180 },
         { lbl: 'O', az: 270 }
       ];
-      for (const c of cardinals) {
-        const pt = project(0, c.az, cx, cy, R * 1.15);
-        ctx.fillText(c.lbl, pt.x, pt.y);
-        obstacleBoxes.push({
-          x: pt.x - cardFontSize * 0.65,
-          y: pt.y - cardFontSize * 0.65,
-          w: cardFontSize * 1.3,
-          h: cardFontSize * 1.3
-        });
+      if (northArrow) {
+        // The point of the arrow is the north end of the projected axis.
+        const direction = Math.atan2(pN.y - cy, pN.x - cx);
+        const dx = Math.cos(direction);
+        const dy = Math.sin(direction);
+        const baseX = pN.x - dx * 9;
+        const baseY = pN.y - dy * 9;
+        ctx.beginPath();
+        ctx.moveTo(pN.x, pN.y);
+        ctx.lineTo(baseX - dy * 4, baseY + dx * 4);
+        ctx.lineTo(baseX + dy * 4, baseY - dx * 4);
+        ctx.closePath();
+        ctx.fill();
+        obstacleBoxes.push({ x: pN.x - 10, y: pN.y - 10, w: 20, h: 20 });
+      } else {
+        for (const c of cardinals) {
+          const pt = project(0, c.az, cx, cy, R * 1.15);
+          ctx.fillText(c.lbl, pt.x, pt.y);
+          obstacleBoxes.push({
+            x: pt.x - cardFontSize * 0.65,
+            y: pt.y - cardFontSize * 0.65,
+            w: cardFontSize * 1.3,
+            h: cardFontSize * 1.3
+          });
+        }
       }
 
       // 3. Sunrise & Sunset Horizon Points + Radial Lines
@@ -664,7 +690,7 @@ export function createSolarModule() {
       const elevFontSize = Math.max(10.5, Math.min(13.5, Math.round(R * 0.165)));
 
       // Helper to measure & render a single- or multi-line collision-free label
-      const drawPlacedLines = (lines, anchor, preferredAngle, bodyLabel = false) => {
+      const drawPlacedLines = (lines, anchor, preferredAngle, bodyLabel = false, initialRadius = null) => {
         let maxW = 0;
         let totalH = 0;
         const lineGap = 2;
@@ -689,16 +715,17 @@ export function createSolarModule() {
           preferredAngle,
           bounds,
           obstacleBoxes,
-          curvePoints,
-          segments,
+          curvePoints: initialRadius === null ? curvePoints : [],
+          segments: initialRadius === null ? segments : [],
           sunCircle,
           horizonEllipse: bodyLabel ? null : horizonEllipse,
-          bodyLabel
+          bodyLabel,
+          initialRadius
         });
 
         if (!box) return;
         obstacleBoxes.push(box);
-        if (bodyLabel) {
+        if (bodyLabel && initialRadius === null) {
           ctx.strokeStyle = `rgba(${rgb}, 0.58)`;
           ctx.lineWidth = 0.8;
           ctx.beginPath();
@@ -722,7 +749,7 @@ export function createSolarModule() {
       };
 
       // Place Sunrise time near pRise
-      if (pRise && summary.sunrise) {
+      if (showSolarTimes && pRise && summary.sunrise) {
         const riseText = formatTime12h(summary.sunrise);
         const riseAngle = Math.atan2(pRise.y - cy, pRise.x - cx);
         drawPlacedLines(
@@ -740,7 +767,7 @@ export function createSolarModule() {
       }
 
       // Place Sunset time near pSet, with remaining daylight (HH:MM) directly above it while sun is up
-      if (pSet && summary.sunset) {
+      if (showSolarTimes && pSet && summary.sunset) {
         const setText = formatTime12h(summary.sunset);
         const setAngle = Math.atan2(pSet.y - cy, pSet.x - cx);
         const setLines = [];
@@ -787,15 +814,15 @@ export function createSolarModule() {
 
       // Solar labels take priority. Shrink to three letters on crowded charts.
       obstacleBoxes.push({ x: cx - 4, y: cy - 4, w: 8, h: 8 });
-      for (const { label, pt, alt } of markers) {
+      for (const { label, pt, alt, radius } of markers) {
         const compact = markers.length > 2 || R < 70;
-        const text = (compact ? label.slice(0, 3) : label).toUpperCase();
+        const text = label.slice(0, initials ? 1 : compact ? 3 : label.length).toUpperCase();
         drawPlacedLines([{
           text,
           weight: 500,
           size: Math.max(9, Math.min(12, R * 0.11)),
           color: alt >= 0 ? textPrimary : `rgba(${rgb}, 0.72)`
-        }], pt, Math.atan2(pt.y - cy, pt.x - cx), true);
+        }], pt, Math.atan2(pt.y - cy, pt.x - cx), true, initials ? radius : null);
       }
 
       ctx.restore();

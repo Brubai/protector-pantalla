@@ -417,6 +417,8 @@ hudBackdropEl.addEventListener('click', closeHud);
 btnCloseHud.addEventListener('click', closeHud);
 hudDrawerEl.addEventListener('pointerdown', resetHudAutoHide);
 hudDrawerEl.addEventListener('input', resetHudAutoHide);
+hudDrawerEl.addEventListener('keydown', resetHudAutoHide);
+document.getElementById('hud-content').addEventListener('scroll', resetHudAutoHide, { passive: true });
 
 // Time Simulator Slider (0..1439 minutes of day)
 timeSlider.addEventListener('input', () => {

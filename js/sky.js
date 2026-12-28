@@ -38,12 +38,29 @@ function localPoint(p) {
 export function setupSky(state, save) {
   const canvas = document.getElementById('orrery');
   const panel = canvas.parentElement;
-  const header = panel.querySelector('.module-header');
   const ctx = canvas.getContext('2d');
   const choices = document.querySelectorAll('#system-mode button');
   const inputs = document.getElementById('sky-bodies');
   state.skyBodies ??= [];
   state.systemMode ??= 'off';
+  const displayOptions = [
+    ['sky-north-arrow', 'skyNorthArrow', false],
+    ['sky-initials', 'skyInitials', false],
+    ['sky-solar-times', 'skySolarTimes', true],
+    ['system-icon-large', 'systemIconLarge', true]
+  ];
+  for (const [id, setting, initial] of displayOptions) {
+    const input = document.getElementById(id);
+    state[setting] ??= initial;
+    input.checked = state[setting];
+    input.onchange = () => {
+      state[setting] = input.checked;
+      canvas.classList.toggle('orrery-large', state.systemIconLarge);
+      save();
+    };
+  }
+  canvas.classList.toggle('orrery-large', state.systemIconLarge);
+  const iconOption = document.getElementById('system-icon-option');
   const motionChoices = [...document.querySelectorAll('#sky-motion button')];
   if (!motionChoices.some(button => button.dataset.motion === state.skyMotion)) {
     state.skyMotion = 'path';
@@ -81,8 +98,8 @@ export function setupSky(state, save) {
   function mode(value) {
     state.systemMode = value;
     canvas.hidden = value === 'off';
-    if (value === 'icon') header.append(canvas);
-    else panel.querySelector('.module-body').after(canvas);
+    canvas.classList.toggle('orrery-corner', value === 'icon');
+    iconOption.hidden = value !== 'icon';
     lastKey = '';
     for (const btn of choices) {
       const active = btn.dataset.mode === value;
@@ -109,7 +126,8 @@ export function setupSky(state, save) {
     const css = getComputedStyle(document.body);
     const accent = css.getPropertyValue('--accent');
     ctx.fillStyle = ctx.strokeStyle = accent;
-    ctx.lineWidth = icon ? .7 : .85;
+    const iconScale = state.systemIconLarge ? 3 : 1;
+    ctx.lineWidth = icon ? (state.systemIconLarge ? 1.05 : .7) : .85;
     const cx = w/2, cy = h*(earth ? .78 : .5);
     const radius = icon ? Math.min(w, h) * .39 : Math.min(w*.445,h*2);
     const tilt = icon ? Math.PI / 2 : Math.asin(Math.min(.65,h*(earth ? .135 : .36)/radius));
@@ -128,7 +146,7 @@ export function setupSky(state, save) {
     const markers = [];
     function add(name, point, size, dim=false) {
       const [x,y] = project(point);
-      markers.push({name,x,y,size:icon ? size*.48 : size,dim});
+      markers.push({name,x,y,size:icon ? size * .48 * iconScale : size,dim});
     }
     const day = new Date(date.getFullYear(),date.getMonth(),date.getDate());
     if (icon) {

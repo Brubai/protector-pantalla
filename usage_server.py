@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 DAY = 86400
+PAGES_ORIGIN = "https://brubai.github.io"
 
 
 def iso(seconds):
@@ -88,8 +90,16 @@ def refresh(server):
 
 
 class Clock(SimpleHTTPRequestHandler):
+    timeout = 10
+
     def log_message(self, *args):
         pass
+
+    def log_request(self, code="-", size="-"):
+        if self.server.diagnose:
+            # Report network failures without recording the private link or quota data.
+            method = self.command if self.command in ("GET", "HEAD", "OPTIONS") else "-"
+            print(f"{self.client_address[0]} {method} HTTP {code}", flush=True)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
@@ -102,10 +112,16 @@ class Clock(SimpleHTTPRequestHandler):
             return self.send_error(404)
         relative = path[len(self.server.prefix):]
         if relative == "usage.json":
+            origin = self.headers.get("Origin")
+            if origin not in (None, PAGES_ORIGIN, f"http://{self.server.address}"):
+                return self.send_error(403)
             data = self.server.snapshot
             self.send_response(200 if data else 503)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Vary", "Origin")
+            if origin == PAGES_ORIGIN:
+                self.send_header("Access-Control-Allow-Origin", PAGES_ORIGIN)
             self.end_headers()
             self.wfile.write(data)
             return
@@ -122,15 +138,28 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--bind", default="127.0.0.1", help="IP local exacta de esta PC")
     parser.add_argument("--port", type=int, default=8790)
+    parser.add_argument("--link-file", type=Path, help="Archivo local donde conservar el enlace Wi-Fi")
+    parser.add_argument("--diagnose", action="store_true", help="Registrar solo IP, método y estado HTTP")
     args = parser.parse_args()
     os.chdir(ROOT)
     http = ThreadingHTTPServer((args.bind, args.port), Clock)
+    http.diagnose = args.diagnose
     http.address = f"{args.bind}:{args.port}"
-    http.prefix = "/" if args.bind == "127.0.0.1" else "/" + secrets.token_urlsafe(16) + "/"
+    http.prefix = "/"
+    if args.bind != "127.0.0.1":
+        previous_prefix = ""
+        if args.link_file and args.link_file.exists():
+            previous_prefix = urlsplit(args.link_file.read_text(encoding="utf-8-sig").strip()).path
+        http.prefix = previous_prefix if re.fullmatch(r"/[A-Za-z0-9_-]{22}/", previous_prefix) else (
+            "/" + secrets.token_urlsafe(16) + "/"
+        )
     http.assets = {"/index.html", "/styles.css", "/manifest.json", "/sw.js"}
     for folder in ("js", "icons"):
         http.assets.update("/" + f.as_posix() for f in Path(folder).rglob("*") if f.suffix in (".js", ".png"))
     http.snapshot = b""
     threading.Thread(target=refresh, args=(http,), daemon=True).start()
-    print("http://" + http.address + http.prefix, flush=True)
+    link = "http://" + http.address + http.prefix
+    if args.link_file:
+        args.link_file.write_text(link + "\n", encoding="utf-8")
+    print(link, flush=True)
     http.serve_forever()

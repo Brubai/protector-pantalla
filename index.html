@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body data-mode="day" data-accent="amber" data-frame="off">
@@ -112,7 +112,7 @@
       </div>
     </div>
 
-    <div class="hud-grid">
+    <div class="hud-grid" id="hud-content" tabindex="0" role="region" aria-label="Opciones de ajustes">
       <!-- Time Simulation & Pixel Dissolve Test -->
       <div class="hud-card">
         <div class="hud-card-title">SIMULADOR DE HORA Y ANIMACIÓN</div>
@@ -184,6 +184,18 @@
           <button>Codex</button><button>Claude</button><button>Antigravity</button>
         </div>
         <div id="usage-status" role="status"></div>
+        <details id="usage-connection">
+          <summary>Conectar cuotas de la PC</summary>
+          <form id="usage-connection-form">
+            <label for="usage-server-url">Dirección del servidor en tu Wi-Fi</label>
+            <input id="usage-server-url" type="url" required placeholder="http://192.168.1.10:8791/…" spellcheck="false" autocomplete="off">
+            <div class="btn-row">
+              <button class="btn-ghost">CONECTAR</button>
+              <button class="btn-ghost" type="button" id="usage-disconnect">DESCONECTAR</button>
+            </div>
+            <div id="usage-link-status" role="status"></div>
+          </form>
+        </details>
         <details id="usage-config">
           <summary>Ingresar consumo y reinicio</summary>
           <form id="usage-form">
@@ -207,6 +219,11 @@
           <button type="button" data-motion="trail">Estela</button>
           <button type="button" data-motion="marker">Solo posición</button>
         </div>
+        <div class="toggle-row">
+          <label class="toggle-item"><input type="checkbox" id="sky-north-arrow"> Flecha al norte en vez de letras</label>
+          <label class="toggle-item"><input type="checkbox" id="sky-initials"> Iniciales junto a los astros</label>
+          <label class="toggle-item"><input type="checkbox" id="sky-solar-times" checked> Horarios de salida y puesta del Sol</label>
+        </div>
         <div class="hud-card-title">WIDGET · SISTEMA SOLAR</div>
         <div class="segmented small" id="system-mode">
           <button data-mode="off">Oculto</button>
@@ -214,6 +231,7 @@
           <button data-mode="earth">Desde la Tierra</button>
           <button data-mode="icon">Ícono superior</button>
         </div>
+        <label class="toggle-item" id="system-icon-option" hidden><input type="checkbox" id="system-icon-large" checked> Ícono superior al triple</label>
         <div id="solar-controls" hidden>
           <div class="btn-row">
             <button type="button" class="btn-ghost" id="solar-compass" aria-pressed="false">BRÚJULA</button>

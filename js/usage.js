@@ -1,6 +1,26 @@
 const DAY = 86400000;
 const byId = id => document.getElementById(id);
 
+function parseLocalServer(value) {
+  try {
+    const url = new URL(value.trim());
+    const [first, second] = url.hostname.split('.').map(Number);
+    const ipv4 = /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname);
+    const loopback = url.hostname === 'localhost' || (ipv4 && first === 127);
+    const lan = url.hostname.endsWith('.local') || (ipv4 &&
+      (first === 10 || (first === 172 && second >= 16 && second <= 31) ||
+        (first === 192 && second === 168)));
+    if ((!loopback && !lan) || !['http:', 'https:'].includes(url.protocol) ||
+        url.username || url.password || url.search || url.hash) return null;
+    if (!url.pathname.endsWith('/usage.json')) {
+      url.pathname = url.pathname.replace(/\/$/, '') + '/usage.json';
+    }
+    return { url, addressSpace: loopback ? 'loopback' : 'local' };
+  } catch {
+    return null;
+  }
+}
+
 export function setupUsage(state, save) {
   const buttons = [...byId('providers').querySelectorAll('button')];
   const names = buttons.map(button => button.textContent);
@@ -52,6 +72,14 @@ export function setupUsage(state, save) {
   });
   let readings = {};
   let connected = false;
+  const serverInput = byId('usage-server-url');
+  const connectionStatus = byId('usage-link-status');
+  const disconnect = byId('usage-disconnect');
+  let server = parseLocalServer(state.usageServer ?? '');
+  let activeRequest = null;
+  serverInput.value = state.usageServer ?? '';
+  disconnect.disabled = !server;
+  connectionStatus.textContent = 'Ingresá la dirección que muestra el servidor de cuotas de tu PC.';
   // Keep live readings out of the settings persisted in localStorage.
   Object.defineProperty(state, 'usage', {value: null, writable: true, enumerable: false});
 
@@ -142,12 +170,53 @@ export function setupUsage(state, save) {
     byId('usage-config').open = false;
   };
 
+  function setServer(value, destination) {
+    activeRequest?.abort();
+    activeRequest = null;
+    readings = {};
+    connected = false;
+    server = destination;
+    state.usageServer = value;
+    disconnect.disabled = !server;
+    connectionStatus.textContent = server ? 'Conectando con la PC…' : 'Servidor de cuotas desconectado.';
+    save();
+    render();
+    refresh();
+  }
+
+  serverInput.oninput = () => serverInput.setCustomValidity('');
+  byId('usage-connection-form').onsubmit = event => {
+    event.preventDefault();
+    const value = serverInput.value.trim();
+    const destination = parseLocalServer(value);
+    if (!destination) {
+      serverInput.setCustomValidity('Usá una dirección HTTP o HTTPS de tu red local.');
+      serverInput.reportValidity();
+      return;
+    }
+    setServer(value, destination);
+  };
+  disconnect.onclick = () => {
+    serverInput.value = '';
+    serverInput.setCustomValidity('');
+    setServer('', null);
+  };
+
   async function refresh() {
-    if (document.hidden || location.hostname.endsWith('.github.io')) return;
+    if (document.hidden || activeRequest || (!server && location.hostname.endsWith('.github.io'))) return;
+    const request = new AbortController();
+    activeRequest = request;
+    const timeout = setTimeout(() => request.abort(), 10000);
     try {
-      const response = await fetch('./usage.json', {cache:'no-store'});
+      const options = {cache: 'no-store', credentials: 'omit', redirect: 'error', signal: request.signal};
+      if (server && server.url.origin !== location.origin && location.protocol === 'https:') {
+        options.targetAddressSpace = server.addressSpace;
+      }
+      if (server && !connected) connectionStatus.textContent = 'Conectando con la PC…';
+      const response = await fetch(server?.url ?? './usage.json', options);
       if (!response.ok) throw new Error();
       const data = await response.json();
+      if (activeRequest !== request) return;
       const next = {};
       for (const provider of names) {
         const r = data[provider];
@@ -158,8 +227,18 @@ export function setupUsage(state, save) {
       }
       readings = next;
       connected = true;
+      connectionStatus.textContent = Object.keys(next).length
+        ? 'Cuotas conectadas'
+        : 'Servidor conectado. Todavía no hay cuotas disponibles.';
     } catch {
+      if (activeRequest !== request) return;
       connected = false;
+      connectionStatus.textContent = server
+        ? 'Sin conexión. Revisá el Wi-Fi, el servidor de la PC y el permiso de red local en Chrome.'
+        : 'Servidor de cuotas local sin conexión.';
+    } finally {
+      clearTimeout(timeout);
+      if (activeRequest === request) activeRequest = null;
     }
     render();
   }

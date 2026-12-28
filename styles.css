@@ -496,6 +496,7 @@ body[data-mode="night"] .status-dot {
   min-height: 0;
   min-width: 0;
   position: relative;
+  isolation: isolate;
   touch-action: pan-y;
 }
 
@@ -761,13 +762,18 @@ body[data-mode="night"] .status-dot {
 }
 
 .hud-drawer {
+  --hud-edge: 14px;
+  --hud-bottom: max(var(--hud-edge), env(safe-area-inset-bottom));
   position: fixed;
   left: 50%;
-  bottom: 14px;
+  bottom: var(--hud-bottom);
   transform: translateX(-50%);
   width: min(96vw, 900px);
-  max-height: calc(100vh - 28px);
-  overflow-y: auto;
+  max-height: calc(100vh - var(--hud-bottom) - max(var(--hud-edge), env(safe-area-inset-top)));
+  max-height: calc(100dvh - var(--hud-bottom) - max(var(--hud-edge), env(safe-area-inset-top)));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   z-index: 25;
   background: var(--hud-bg);
   border: 1px solid var(--hud-border);
@@ -780,8 +786,10 @@ body[data-mode="night"] .status-dot {
 
 .hud-header {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
+  gap: 6px 12px;
   padding-bottom: 10px;
   margin-bottom: 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
@@ -807,6 +815,7 @@ body[data-mode="night"] .status-dot {
 
 .hud-actions-top {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -814,6 +823,10 @@ body[data-mode="night"] .status-dot {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
 }
 
 .hud-card {
@@ -1042,7 +1055,7 @@ input[type="range"] {
 /* Very compact landscape heights (Android phones ~360-412px height) */
 @media (max-height: 440px) {
   .hud-drawer {
-    bottom: 6px;
+    --hud-edge: 6px;
     padding: 8px 10px;
   }
   .hud-grid {
@@ -1056,6 +1069,16 @@ input[type="range"] {
     font-size: 8.5px;
     bottom: 4px;
   }
+}
+
+@media (max-width: 560px) {
+  .hud-header { flex-wrap: wrap; }
+  .hud-actions-top { margin-inline-start: auto; }
+}
+
+@media (pointer: coarse) {
+  .hud-actions-top button { min-height: 36px; }
+  #btn-close-hud { min-width: 36px; }
 }
 
 /* Weekly quota stays aligned with the calendar's lower edge. */
@@ -1106,10 +1129,10 @@ input[type="range"] {
 }
 .usage-days i.lit { background: var(--accent); border-color: var(--accent); }
 .usage-days.unknown { opacity: .45; }
-#usage-status, #usage-config { font-size: 11px; color: #bbc0c9; }
-#usage-config summary { cursor: pointer; }
-#usage-form { display: grid; gap: 6px; margin-top: 8px; }
-#usage-form input { color-scheme: dark; font: inherit; max-width: 100%; }
+#usage-status, #usage-config, #usage-connection { font-size: 11px; color: #bbc0c9; }
+#usage-config summary, #usage-connection summary { cursor: pointer; }
+#usage-form, #usage-connection-form { display: grid; gap: 6px; margin-top: 8px; }
+#usage-form input, #usage-server-url { color-scheme: dark; font: inherit; max-width: 100%; }
 #providers button { flex: 1; }
 
 .day-cell:has(.next-date) { padding-block: clamp(4px,1.3vh,9px); }
@@ -1145,25 +1168,31 @@ input[type="range"] {
 #sky-bodies label { gap: 2px; }
 #system-mode, #usage-location, #sky-motion { flex-wrap: wrap; }
 #system-mode button, #usage-location button, #sky-motion button { flex: 1 0 auto; }
-.module-header:has(#orrery) { align-items: center; }
-.module-header:has(#orrery) .module-tag { display: none; }
-.module-header #orrery {
-  flex: none;
-  width: clamp(29px, 9vh, 44px);
-  height: clamp(29px, 9vh, 44px);
+#system-icon-option[hidden] { display: none; }
+#orrery.orrery-corner:not([hidden]) {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto auto;
+  width: min(100%, clamp(29px, 9vh, 44px));
+  height: auto;
+  aspect-ratio: 1;
+  display: block;
+  opacity: .48;
+  pointer-events: none;
 }
-.module-pane > #orrery:not([hidden]) {
+#orrery.orrery-corner.orrery-large { width: min(100%, clamp(87px, 27vh, 132px)); }
+.module-pane > #orrery:not([hidden], .orrery-corner) {
   display: block;
   width: 100%;
   height: clamp(54px,20vh,128px);
   flex: none;
   border-top: 1px solid var(--line-faint);
 }
-.module-pane:has(> #orrery:not([hidden])) .agents-wrap { gap: 1vh !important; }
+.module-pane:has(> #orrery:not([hidden], .orrery-corner)) .agents-wrap { gap: 1vh !important; }
 @media (max-height: 350px) {
-  .module-pane:has(> #orrery:not([hidden])) .agents-list { gap: 1px; }
-  .module-pane:has(> #orrery:not([hidden])) .kpi-box { padding-block: 2px; }
-  .module-pane:has(> #orrery:not([hidden])) .agent-row { gap: 2px !important; }
+  .module-pane:has(> #orrery:not([hidden], .orrery-corner)) .agents-list { gap: 1px; }
+  .module-pane:has(> #orrery:not([hidden], .orrery-corner)) .kpi-box { padding-block: 2px; }
+  .module-pane:has(> #orrery:not([hidden], .orrery-corner)) .agent-row { gap: 2px !important; }
   #clock-days { gap: 3%; }
   #clock-days .usage-days { gap: 2px; }
 }
