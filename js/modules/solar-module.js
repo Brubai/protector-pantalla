@@ -254,6 +254,13 @@ function placeLabelNearAnchor({
  * - Sunrise time anchored near sunrise point, sunset time near sunset point,
  *   and live elevation anchored near the sun — all with collision avoidance.
  */
+function formatCountdownHHMM(targetDate, nowDate) {
+  const remTotalMin = Math.max(0, Math.ceil((targetDate.getTime() - nowDate.getTime()) / 60000));
+  const remH = Math.floor(remTotalMin / 60);
+  const remM = remTotalMin % 60;
+  return `${String(remH).padStart(2, '0')}:${String(remM).padStart(2, '0')}`;
+}
+
 export function createSolarModule() {
   let rootEl = null;
   let canvas = null;
@@ -266,6 +273,7 @@ export function createSolarModule() {
 
   let cachedKey = '';
   let cachedSummary = null;
+  let cachedNextSunrise = null;
   const paths = new Map();
   let lastFrame = '';
   let view;
@@ -344,6 +352,16 @@ export function createSolarModule() {
       const dayKey = `${displayDate.getFullYear()}-${displayDate.getMonth()}-${displayDate.getDate()}|${lat.toFixed(3)}|${lon.toFixed(3)}`;
       if (dayKey !== cachedKey) {
         cachedSummary = getDailySolarSummary(displayDate, lat, lon);
+        const nextDay = new Date(
+          displayDate.getFullYear(),
+          displayDate.getMonth(),
+          displayDate.getDate() + 1,
+          12,
+          0,
+          0,
+          0
+        );
+        cachedNextSunrise = getDailySolarSummary(nextDay, lat, lon).sunrise;
         cachedKey = dayKey;
         paths.clear();
       }
@@ -745,22 +763,37 @@ export function createSolarModule() {
         }
       };
 
-      // Place Sunrise time near pRise
+      // Place Sunrise time near pRise, with remaining time until sunrise (HH:MM) directly above it while sun is down
       if (showSolarTimes && pRise && summary.sunrise) {
-        const riseText = formatTime12h(summary.sunrise);
+        const isAfterSunset =
+          (!pos.isDay && summary.solarNoon && displayDate >= summary.solarNoon) ||
+          (summary.sunset && displayDate >= summary.sunset);
+        const isBeforeSunrise = !pos.isDay && displayDate < summary.sunrise;
+        const nextSunrise = isAfterSunset
+          ? cachedNextSunrise
+          : (isBeforeSunrise ? summary.sunrise : null);
+        const riseLabelDate = (isAfterSunset && cachedNextSunrise) ? cachedNextSunrise : summary.sunrise;
+        const riseText = formatTime12h(riseLabelDate);
         const riseAngle = Math.atan2(pRise.y - cy, pRise.x - cx);
-        drawPlacedLines(
-          [
-            {
-              text: riseText,
-              size: timeFontSize,
-              color: isNight ? `rgba(${rgb}, 0.72)` : textPrimary,
-              weight: 500
-            }
-          ],
-          pRise,
-          riseAngle
-        );
+        const riseLines = [];
+
+        if (nextSunrise && displayDate < nextSunrise) {
+          riseLines.push({
+            text: formatCountdownHHMM(nextSunrise, displayDate),
+            size: remFontSize,
+            color: accent,
+            weight: 600
+          });
+        }
+
+        riseLines.push({
+          text: riseText,
+          size: timeFontSize,
+          color: isNight ? `rgba(${rgb}, 0.72)` : textPrimary,
+          weight: 500
+        });
+
+        drawPlacedLines(riseLines, pRise, riseAngle);
       }
 
       // Place Sunset time near pSet, with remaining daylight (HH:MM) directly above it while sun is up
@@ -770,12 +803,8 @@ export function createSolarModule() {
         const setLines = [];
 
         if (pos.isDay && displayDate < summary.sunset) {
-          const remTotalMin = Math.max(0, Math.ceil((summary.sunset.getTime() - displayDate.getTime()) / 60000));
-          const remH = Math.floor(remTotalMin / 60);
-          const remM = remTotalMin % 60;
-          const remText = `${String(remH).padStart(2, '0')}:${String(remM).padStart(2, '0')}`;
           setLines.push({
-            text: remText,
+            text: formatCountdownHHMM(summary.sunset, displayDate),
             size: remFontSize,
             color: accent,
             weight: 600
@@ -833,6 +862,8 @@ export function createSolarModule() {
       canvas = null;
       ctx = null;
       cachedKey = '';
+      cachedSummary = null;
+      cachedNextSunrise = null;
     }
   };
 }
