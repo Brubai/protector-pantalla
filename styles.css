@@ -1165,6 +1165,8 @@ input[type="range"] {
 #usage-form, #usage-connection-form { display: grid; gap: 6px; margin-top: 8px; }
 #usage-form input, #usage-server-url { color-scheme: dark; font: inherit; max-width: 100%; }
 #providers { flex-wrap: wrap; }
+.billing-setting { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 11px; color: #bbc0c9; }
+.billing-setting select { color-scheme: dark; font: inherit; padding: 3px 5px; }
 #providers button { flex: 1 0 auto; }
 
 .day-cell:has(.next-date) { padding-block: clamp(4px,1.3vh,9px); }

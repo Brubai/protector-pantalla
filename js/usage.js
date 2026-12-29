@@ -1,5 +1,21 @@
 const DAY = 86400000;
 const byId = id => document.getElementById(id);
+const billingDateFormat = new Intl.DateTimeFormat('es-AR', {dateStyle: 'short'});
+
+function monthlyCycle(today, day) {
+  if (!Number.isInteger(day) || day < 1 || day > 31) return null;
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  function renewal(offset) {
+    const last = new Date(year, month + offset + 1, 0).getDate();
+    return new Date(year, month + offset, Math.min(day, last));
+  }
+  const offset = today >= renewal(0) ? 1 : 0;
+  const end = renewal(offset);
+  // Count calendar dates, including in months with a daylight-saving change.
+  const ordinal = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY;
+  return {end, days: ordinal(end) - ordinal(today), length: ordinal(end) - ordinal(renewal(offset - 1))};
+}
 
 function parseLocalServer(value) {
   try {
@@ -57,6 +73,20 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
   const status = byId('usage-status');
   const input = byId('usage-input');
   const reset = byId('usage-reset');
+  const billing = byId('billing-day');
+  for (let day = 1; day <= 31; day++) billing.add(new Option(`Día ${day}`, day));
+  const billingDays = state.billingDays ??= {};
+  for (const [name, day] of Object.entries({Antigravity: 13, AntigravityShared: 13, Codex: 17})) {
+    if (!(name in billingDays)) {
+      billingDays[name] = day;
+      migrated = true;
+    }
+  }
+  billing.onchange = () => {
+    billingDays[state.provider] = billing.value ? Number(billing.value) : null;
+    render();
+    save();
+  };
   const manual = state.manualUsage ??= {};
   if (manual.Claude) {
     manual.AntigravityShared ??= { ...manual.Claude, provider: 'AntigravityShared' };
@@ -115,7 +145,7 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
     state.usage = manual[provider] || readings[provider] || null;
     options.hidden = !toggle.checked;
     widget.hidden = !toggle.checked || !rows.some(item => item.check.checked);
-    const now = +getDisplayDate();
+    const now = getDisplayDate();
     const split = state.usageLocation === 'days';
     const full = state.usageLocation === 'clock';
     const host = full ? byId('clock-stage') : panel;
@@ -135,7 +165,8 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
       const record = manual[name] || readings[name];
       const end = Date.parse(record?.resetAt);
       const expired = end <= now;
-      const days = Math.max(0, Math.ceil((end - now) / DAY));
+      const cycle = monthlyCycle(now, billingDays[name]);
+      const days = cycle?.days ?? Math.max(0, Math.ceil((end - now) / DAY));
       const valid = record && !expired;
       const percent = valid ? Math.round(record.percent) + '%' : '—';
       const offline = record && !manual[name] && !connected;
@@ -144,8 +175,8 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
       dots.classList.toggle('unknown', !Number.isFinite(days));
       // The final three segments are seven days each. The first absorbs the
       // extra days in Copilot's calendar month.
-      let firstSpan = 7;
-      if (name === 'Copilot' && Number.isFinite(end)) {
+      let firstSpan = cycle ? cycle.length - 21 : 7;
+      if (!cycle && name === 'Copilot' && Number.isFinite(end)) {
         const lastCycleDay = new Date(end - 1);
         const monthEnd = new Date(Date.UTC(lastCycleDay.getUTCFullYear(), lastCycleDay.getUTCMonth() + 1, 0));
         firstSpan = monthEnd.getUTCDate() - 21;
@@ -158,14 +189,17 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
       });
       if (showDays.checked) dots.dataset.label = Number.isFinite(days) ? `${days} d` : '—';
       else delete dots.dataset.label;
-      const time = expired ? 'Ciclo vencido' : Number.isFinite(days)
+      const time = cycle ? `Renovación mensual el ${billingDateFormat.format(cycle.end)} · ${days === 1 ? 'falta 1 día' : `faltan ${days} días`}`
+        : expired ? 'Ciclo vencido' : Number.isFinite(days)
         ? days === 1 ? 'Falta 1 día o menos' : 'Faltan ' + days + ' días'
         : 'Sin fecha de reinicio';
-      const detail = record
+      let detail = record
         ? record.source + ' · ' + percent + ' · ' + time + (offline ? ' · última lectura sin conexión' : '')
         : name === 'ClaudeAccount'
           ? 'Ingresá el porcentaje usado y el reinicio semanal de tu cuenta de Claude.'
           : 'Sin datos. Usá el servidor local o ingresá la cuota.';
+      if (cycle && !record) detail += ' ' + time;
+      if (cycle && expired) detail += ' · Lectura de cuota vencida';
       row.title = labels.get(name) + ' · ' + detail;
       row.setAttribute('aria-label', row.title);
       group.setAttribute('aria-label', row.title);
@@ -180,6 +214,7 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
 
   function select(name) {
     state.provider = name;
+    billing.value = billingDays[name] ?? '';
     byId('claude-usage-source').hidden = name !== 'ClaudeAccount';
     const entry = manual[name];
     input.value = entry?.percent ?? '';
