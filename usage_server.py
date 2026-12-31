@@ -1,12 +1,14 @@
-﻿"""Local clock + weekly usage. Run python usage_server.py [--bind LAN_IP]."""
+﻿"""Local clock + weekly usage. Run python usage_server.py [--bind auto|LAN_IP]."""
 import argparse
 import asyncio
+import ipaddress
 import json
 import math
 import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -18,6 +20,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 DAY = 86400
 PAGES_ORIGIN = "https://brubai.github.io"
+WILDCARD_BINDS = {"auto", "0.0.0.0", "::"}
 
 
 def iso(seconds):
@@ -123,6 +126,46 @@ def refresh(server):
         time.sleep(300)
 
 
+class DualStackHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+
+def valid_local_host(host_header, server):
+    if not host_header:
+        return None
+    raw = host_header.strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        return None
+    if not server.allow_any_local_host:
+        return raw.lower() if raw.lower() == server.address.lower() else None
+    try:
+        parsed = urlsplit(f"http://{raw}")
+        port = parsed.port or 80
+    except ValueError:
+        return None
+    if (parsed.path or parsed.query or parsed.fragment or
+            parsed.username or parsed.password or
+            parsed.netloc.lower() != raw.lower() or
+            port != server.port):
+        return None
+    hostname = (parsed.hostname or "").lower()
+    if hostname in ("localhost", server.mdns_host):
+        return raw.lower()
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        return None
+    if ip.is_unspecified or ip.is_multicast:
+        return None
+    if ip.is_loopback or ip.is_private or ip.is_link_local:
+        return raw.lower()
+    return None
+
+
 class Clock(SimpleHTTPRequestHandler):
     timeout = 10
 
@@ -132,22 +175,45 @@ class Clock(SimpleHTTPRequestHandler):
     def log_request(self, code="-", size="-"):
         if self.server.diagnose:
             # Report network failures without recording the private link or quota data.
+            client = self.client_address[0].removeprefix("::ffff:")
             method = self.command if self.command in ("GET", "HEAD", "OPTIONS") else "-"
-            print(f"{self.client_address[0]} {method} HTTP {code}", flush=True)
+            print(f"{client} {method} HTTP {code}", flush=True)
+
+    def valid_host(self):
+        return valid_local_host(self.headers.get("Host"), self.server)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         super().end_headers()
 
+    def do_OPTIONS(self):
+        path = urlsplit(self.path).path
+        host = self.valid_host()
+        if not host or not path.startswith(self.server.prefix):
+            return self.send_error(404)
+        if path[len(self.server.prefix):] != "usage.json":
+            return self.send_error(405)
+        origin = self.headers.get("Origin")
+        if origin != PAGES_ORIGIN:
+            return self.send_error(403)
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", PAGES_ORIGIN)
+        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Vary", "Origin, Access-Control-Request-Private-Network")
+        if self.headers.get("Access-Control-Request-Private-Network") == "true":
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.end_headers()
+
     def do_GET(self):
         path = urlsplit(self.path).path
-        if self.headers.get("Host") != self.server.address or not path.startswith(self.server.prefix):
+        host = self.valid_host()
+        if not host or not path.startswith(self.server.prefix):
             return self.send_error(404)
         relative = path[len(self.server.prefix):]
         if relative == "usage.json":
             origin = self.headers.get("Origin")
-            if origin not in (None, PAGES_ORIGIN, f"http://{self.server.address}"):
+            if origin not in (None, PAGES_ORIGIN, f"http://{host}"):
                 return self.send_error(403)
             data = self.server.snapshot
             self.send_response(200 if data else 503)
@@ -170,17 +236,33 @@ class Clock(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--bind", default="127.0.0.1", help="IP local exacta de esta PC")
+    parser.add_argument("--bind", default="127.0.0.1",
+                        help="IP local exacta de esta PC, o 'auto' para todas las interfaces locales (mDNS .local)")
     parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--link-file", type=Path, help="Archivo local donde conservar el enlace Wi-Fi")
     parser.add_argument("--diagnose", action="store_true", help="Registrar solo IP, método y estado HTTP")
     args = parser.parse_args()
     os.chdir(ROOT)
-    http = ThreadingHTTPServer((args.bind, args.port), Clock)
+    wildcard = args.bind.lower() in WILDCARD_BINDS
+    if wildcard:
+        try:
+            http = DualStackHTTPServer(("::", args.port), Clock)
+        except OSError:
+            http = ThreadingHTTPServer(("0.0.0.0", args.port), Clock)
+        short_host = socket.gethostname().split(".")[0].lower()
+        http.allow_any_local_host = True
+        http.port = args.port
+        http.mdns_host = f"{short_host}.local" if short_host else "localhost"
+        http.address = f"{http.mdns_host}:{args.port}"
+    else:
+        http = ThreadingHTTPServer((args.bind, args.port), Clock)
+        http.allow_any_local_host = False
+        http.port = args.port
+        http.mdns_host = ""
+        http.address = f"{args.bind}:{args.port}"
     http.diagnose = args.diagnose
-    http.address = f"{args.bind}:{args.port}"
     http.prefix = "/"
-    if args.bind != "127.0.0.1":
+    if wildcard or args.bind != "127.0.0.1":
         previous_prefix = ""
         if args.link_file and args.link_file.exists():
             previous_prefix = urlsplit(args.link_file.read_text(encoding="utf-8-sig").strip()).path
