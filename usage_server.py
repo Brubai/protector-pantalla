@@ -83,8 +83,67 @@ def antigravity():
     return result
 
 
+def next_month_utc(now_ts):
+    now = datetime.fromtimestamp(now_ts, timezone.utc)
+    year = now.year + (1 if now.month == 12 else 0)
+    month = 1 if now.month == 12 else now.month + 1
+    return datetime(year, month, 1, tzinfo=timezone.utc).isoformat()
+
+
+def normalize_copilot_reset(raw_reset, now_ts):
+    if isinstance(raw_reset, str) and raw_reset.strip():
+        text = raw_reset.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            if parsed.timestamp() > now_ts:
+                return parsed.astimezone(timezone.utc).isoformat()
+        except ValueError:
+            pass
+    return next_month_utc(now_ts)
+
+
+def build_copilot_reading(remaining, raw_reset, now_ts):
+    if (isinstance(remaining, bool) or not isinstance(remaining, (int, float)) or
+            not math.isfinite(remaining) or not 0 <= remaining <= 100):
+        return {}
+    return {"Copilot": dict(
+        percent=round(100 - remaining, 1),
+        resetAt=normalize_copilot_reset(raw_reset, now_ts),
+        updatedAt=iso(now_ts),
+        source="GitHub Copilot · cuota mensual",
+    )}
+
+
 def copilot_quota():
-    """Read the signed-in Copilot account when its optional SDK is installed."""
+    """Read the signed-in Copilot account via gh CLI or the optional Python SDK."""
+    exe = shutil.which("gh")
+    if exe:
+        try:
+            output = subprocess.check_output(
+                [exe, "api", "/copilot_internal/user"],
+                timeout=15,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            data = json.loads(output)
+            quota = (data.get("quota_snapshots") or {}).get("premium_interactions")
+            if isinstance(quota, dict):
+                if quota.get("unlimited"):
+                    return {}
+                reading = build_copilot_reading(
+                    quota.get("percent_remaining"),
+                    data.get("quota_reset_date_utc") or data.get("quota_reset_date"),
+                    time.time(),
+                )
+                if reading:
+                    return reading
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            pass
+
     try:
         from copilot import CopilotClient
         from copilot.rpc import AccountGetQuotaRequest
@@ -101,11 +160,7 @@ def copilot_quota():
         quota = result.quota_snapshots.get("premium_interactions")
         if not quota or quota.is_unlimited_entitlement:
             return {}
-        remaining = quota.remaining_percentage
-        if not isinstance(remaining, (int, float)) or not math.isfinite(remaining) or not 0 <= remaining <= 100:
-            return {}
-        return {"Copilot": dict(percent=round(100 - remaining, 1), resetAt=quota.reset_date,
-                                updatedAt=iso(time.time()), source="GitHub Copilot · cuota mensual")}
+        return build_copilot_reading(quota.remaining_percentage, quota.reset_date, time.time())
     except Exception as exc:
         # SDK errors may contain account information. Keep only the error type.
         print("Sin lectura de Copilot:", type(exc).__name__, flush=True)

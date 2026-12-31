@@ -82,4 +82,4 @@ Para desactivarlo, podés deshabilitarlo desde el **Administrador de tareas → 
 - **Opcionales (solo para mostrar las cuotas de uso):**
   - **Codex:** sesiones locales en `~/.codex/sessions` (o `CODEX_HOME`).
   - **Antigravity (Gemini / Claude + GPT):** CLI `agy` instalado y disponible en el `PATH`.
-  - **GitHub Copilot:** SDK de Python instalado (`pip install github-copilot-sdk`) y Copilot CLI con sesión iniciada.
+  - **GitHub Copilot:** GitHub CLI (`gh auth login`) o el SDK de Python (`pip install github-copilot-sdk`) con sesión iniciada.
