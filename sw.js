@@ -1,4 +1,4 @@
-const CACHE_NAME = 'protector-pantalla-v22';
+const CACHE_NAME = 'protector-pantalla-v23';
 const ASSETS = [
   './',
   './index.html',
