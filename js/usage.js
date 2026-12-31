@@ -137,6 +137,20 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
   serverInput.value = state.usageServer ?? '';
   disconnect.disabled = !server;
   connectionStatus.textContent = 'Ingresá la dirección que muestra el servidor de cuotas de tu PC.';
+  let pendingServerPrompt = false;
+  const suggestedServer = new URLSearchParams(location.hash.slice(1)).get('server');
+  if (suggestedServer) {
+    const trimmed = suggestedServer.trim();
+    if (parseLocalServer(trimmed)) {
+      history.replaceState(null, '', location.pathname + location.search);
+      if (trimmed !== (state.usageServer ?? '').trim()) {
+        serverInput.value = trimmed;
+        byId('usage-connection').open = true;
+        connectionStatus.textContent = 'Dirección lista. Tocá CONECTAR para vincular tu PC.';
+        pendingServerPrompt = true;
+      }
+    }
+  }
   // Keep live readings out of the settings persisted in localStorage.
   Object.defineProperty(state, 'usage', {value: null, writable: true, enumerable: false});
 
@@ -329,5 +343,6 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
   setInterval(refresh, 60000);
   setInterval(render, 15000);
   document.addEventListener('visibilitychange', refresh);
+  render.pendingServerPrompt = pendingServerPrompt;
   return render;
 }

@@ -1,6 +1,7 @@
-﻿"""Local clock + weekly usage. Run python usage_server.py [--bind auto|LAN_IP]."""
+﻿"""Local clock + weekly usage. Run python usage_server.py [--celular|--panel|--estado|--bind auto|LAN_IP]."""
 import argparse
 import asyncio
+import http.client
 import ipaddress
 import json
 import math
@@ -10,16 +11,20 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 DAY = 86400
 PAGES_ORIGIN = "https://brubai.github.io"
+PAGES_APP_URL = "https://brubai.github.io/protector-pantalla/"
+MOBILE_PORT = 8787
+MOBILE_LINK_FILE = Path("enlace.txt")
 WILDCARD_BINDS = {"auto", "0.0.0.0", "::"}
 
 
@@ -289,25 +294,264 @@ class Clock(SimpleHTTPRequestHandler):
         self.send_error(405)
 
 
+def mdns_hostname():
+    short_host = socket.gethostname().split(".")[0].lower()
+    return f"{short_host}.local" if short_host else "localhost"
+
+
+def detect_lan_ip():
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("1.1.1.1", 80))
+            candidate = sock.getsockname()[0]
+        ip = ipaddress.ip_address(candidate)
+        if ip.is_private and not ip.is_loopback and not ip.is_link_local:
+            return candidate
+    except (OSError, ValueError):
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            candidate = info[4][0]
+            ip = ipaddress.ip_address(candidate)
+            if ip.is_private and not ip.is_loopback and not ip.is_link_local:
+                return candidate
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def ensure_prefix(link_file, port=None):
+    previous_prefix = ""
+    if link_file and link_file.exists():
+        previous_prefix = urlsplit(link_file.read_text(encoding="utf-8-sig").strip()).path
+    if re.fullmatch(r"/[A-Za-z0-9_-]{22}/", previous_prefix):
+        return previous_prefix
+    prefix = "/" + secrets.token_urlsafe(16) + "/"
+    if link_file and port is not None:
+        link_file.write_text(f"http://{mdns_hostname()}:{port}{prefix}\n", encoding="utf-8")
+    return prefix
+
+
+def build_pages_link(server_url):
+    return f"{PAGES_APP_URL}#server={quote(server_url, safe=':/')}"
+
+
+def probe_server(port, prefix):
+    conn = None
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        conn.request("GET", prefix + "usage.json")
+        resp = conn.getresponse()
+        body = resp.read()
+        data = None
+        if resp.status == 200 and body:
+            try:
+                parsed = json.loads(body)
+                if isinstance(parsed, dict):
+                    data = parsed
+            except ValueError:
+                pass
+        return True, resp.status, data
+    except (OSError, http.client.HTTPException):
+        return False, None, None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def copy_to_clipboard(text):
+    if os.name != "nt":
+        return False
+    try:
+        result = subprocess.run(
+            ["clip.exe"],
+            input=text.encode("utf-8"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return result.returncode == 0
+    except OSError:
+        return False
+
+
+def stop_background_servers(port):
+    if os.name == "nt":
+        script = (
+            "Get-CimInstance Win32_Process | "
+            f"Where-Object {{ $_.Name -match '^pythonw?\\.exe$' -and $_.CommandLine -match 'usage_server\\.py' -and $_.ProcessId -ne {os.getpid()} }} | "
+            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+        )
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    deadline = time.time() + 3
+    while time.time() < deadline:
+        running, _, _ = probe_server(port, "/")
+        if not running:
+            break
+        time.sleep(0.2)
+
+
+def start_background_server(port, link_file):
+    prefix = ensure_prefix(link_file, port=port)
+    exe_path = Path(sys.executable)
+    pythonw = exe_path.with_name("pythonw.exe")
+    exe = str(pythonw if pythonw.exists() else exe_path)
+    flags = (
+        getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    )
+    subprocess.Popen(
+        [exe, str(ROOT / "usage_server.py"), "--bind", "auto", "--port", str(port), "--link-file", str(link_file)],
+        cwd=str(ROOT),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+    )
+    deadline = time.time() + 15
+    last_running = False
+    last_data = None
+    while time.time() < deadline:
+        running, status, data = probe_server(port, prefix)
+        if running:
+            last_running = True
+            if status == 200 and data:
+                return True, data
+            last_data = data
+        time.sleep(0.5)
+    return last_running, last_data
+
+
+def format_quotas(data):
+    if not data:
+        return "Cargando lecturas…"
+    labels = (
+        ("Codex", "Codex"),
+        ("Antigravity", "Antigravity"),
+        ("AntigravityShared", "Antigravity′"),
+        ("Copilot", "Copilot"),
+    )
+    parts = []
+    for key, label in labels:
+        entry = data.get(key)
+        if isinstance(entry, dict) and isinstance(entry.get("percent"), (int, float)):
+            parts.append(f"{label} {round(entry['percent'])}%")
+    return " · ".join(parts) if parts else "Sin lecturas disponibles todavía"
+
+
+def print_panel(port, link_file, running, data):
+    prefix = ensure_prefix(link_file, port=port)
+    mdns_url = f"http://{mdns_hostname()}:{port}{prefix}"
+    pages_mdns = build_pages_link(mdns_url)
+    lan_ip = detect_lan_ip()
+    ip_url = f"http://{lan_ip}:{port}{prefix}" if lan_ip else None
+    pages_ip = build_pages_link(ip_url) if ip_url else None
+
+    print("", flush=True)
+    print("=== Protector Pantalla · Servidor de cuotas ===", flush=True)
+    print(f"Estado : {'ACTIVO' if running else 'DETENIDO'} (puerto {port}, dual-stack mDNS)", flush=True)
+    print(f"Cuotas : {format_quotas(data) if running else 'Servidor detenido'}", flush=True)
+    print(f"mDNS   : {mdns_url}", flush=True)
+    print(f"1-clic : {pages_mdns}", flush=True)
+    if ip_url:
+        print(f"IP red : {ip_url}", flush=True)
+        print(f"1-clic : {pages_ip}  (alternativa si Android no resuelve .local)", flush=True)
+    print("", flush=True)
+    return {"mdns": mdns_url, "pages_mdns": pages_mdns, "ip": ip_url, "pages_ip": pages_ip}
+
+
+def run_panel(port, link_file):
+    prefix = ensure_prefix(link_file, port=port)
+    running, _, data = probe_server(port, prefix)
+    if not running:
+        print("Iniciando servidor en segundo plano y leyendo cuotas...", flush=True)
+        running, data = start_background_server(port, link_file)
+    urls = print_panel(port, link_file, running, data)
+    if copy_to_clipboard(urls["pages_mdns"]):
+        print("Enlace 1-clic copiado al portapapeles.", flush=True)
+    while True:
+        opts = [
+            "[1] Copiar URL mDNS",
+            "[2] Copiar enlace 1-clic (mDNS)",
+        ]
+        if urls["ip"]:
+            opts.append("[3] Copiar URL IP de red")
+            opts.append("[4] Copiar enlace 1-clic (IP)")
+        opts.extend([
+            "[R] Reiniciar servidor y refrescar cuotas",
+            "[D] Detener servidor",
+            "[Enter] Cerrar ventana (el servidor sigue corriendo)",
+        ])
+        print("\n".join(opts), flush=True)
+        try:
+            choice = input("Opción: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("", flush=True)
+            break
+        if choice == "":
+            break
+        elif choice == "1":
+            print("Copiado." if copy_to_clipboard(urls["mdns"]) else urls["mdns"], flush=True)
+        elif choice == "2":
+            print("Copiado." if copy_to_clipboard(urls["pages_mdns"]) else urls["pages_mdns"], flush=True)
+        elif choice == "3" and urls["ip"]:
+            print("Copiado." if copy_to_clipboard(urls["ip"]) else urls["ip"], flush=True)
+        elif choice == "4" and urls["pages_ip"]:
+            print("Copiado." if copy_to_clipboard(urls["pages_ip"]) else urls["pages_ip"], flush=True)
+        elif choice == "r":
+            print("Reiniciando servidor y leyendo cuotas...", flush=True)
+            stop_background_servers(port)
+            running, data = start_background_server(port, link_file)
+            urls = print_panel(port, link_file, running, data)
+        elif choice == "d":
+            stop_background_servers(port)
+            print("Servidor detenido.", flush=True)
+            break
+        else:
+            print("Opción no válida.", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--bind", default="127.0.0.1",
+    parser.add_argument("--bind", default=None,
                         help="IP local exacta de esta PC, o 'auto' para todas las interfaces locales (mDNS .local)")
-    parser.add_argument("--port", type=int, default=8790)
-    parser.add_argument("--link-file", type=Path, help="Archivo local donde conservar el enlace Wi-Fi")
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--link-file", type=Path, default=None, help="Archivo local donde conservar el enlace Wi-Fi")
     parser.add_argument("--diagnose", action="store_true", help="Registrar solo IP, método y estado HTTP")
+    parser.add_argument("--celular", action="store_true", help="Atajo para --bind auto --port 8787 --link-file enlace.txt --diagnose")
+    parser.add_argument("--panel", action="store_true", help="Abrir panel interactivo para iniciar/gestionar el servidor")
+    parser.add_argument("--estado", action="store_true", help="Mostrar estado actual del servidor y salir")
     args = parser.parse_args()
     os.chdir(ROOT)
+    mobile_mode = args.celular or args.panel or args.estado
+    args.bind = args.bind if args.bind is not None else ("auto" if mobile_mode else "127.0.0.1")
+    args.port = args.port if args.port is not None else (MOBILE_PORT if mobile_mode else 8790)
+    args.link_file = args.link_file if args.link_file is not None else (MOBILE_LINK_FILE if mobile_mode else None)
+    if args.celular:
+        args.diagnose = True
+    if args.estado:
+        prefix = ensure_prefix(args.link_file)
+        running, _, data = probe_server(args.port, prefix)
+        print_panel(args.port, args.link_file, running, data)
+        sys.exit(0 if running else 1)
+    if args.panel:
+        run_panel(args.port, args.link_file)
+        sys.exit(0)
     wildcard = args.bind.lower() in WILDCARD_BINDS
     if wildcard:
         try:
             http = DualStackHTTPServer(("::", args.port), Clock)
         except OSError:
             http = ThreadingHTTPServer(("0.0.0.0", args.port), Clock)
-        short_host = socket.gethostname().split(".")[0].lower()
         http.allow_any_local_host = True
         http.port = args.port
-        http.mdns_host = f"{short_host}.local" if short_host else "localhost"
+        http.mdns_host = mdns_hostname()
         http.address = f"{http.mdns_host}:{args.port}"
     else:
         http = ThreadingHTTPServer((args.bind, args.port), Clock)
@@ -316,14 +560,7 @@ if __name__ == "__main__":
         http.mdns_host = ""
         http.address = f"{args.bind}:{args.port}"
     http.diagnose = args.diagnose
-    http.prefix = "/"
-    if wildcard or args.bind != "127.0.0.1":
-        previous_prefix = ""
-        if args.link_file and args.link_file.exists():
-            previous_prefix = urlsplit(args.link_file.read_text(encoding="utf-8-sig").strip()).path
-        http.prefix = previous_prefix if re.fullmatch(r"/[A-Za-z0-9_-]{22}/", previous_prefix) else (
-            "/" + secrets.token_urlsafe(16) + "/"
-        )
+    http.prefix = ensure_prefix(args.link_file) if (wildcard or args.bind != "127.0.0.1") else "/"
     http.assets = {"/index.html", "/styles.css", "/manifest.json", "/sw.js"}
     for folder in ("js", "icons"):
         http.assets.update("/" + f.as_posix() for f in Path(folder).rglob("*") if f.suffix in (".js", ".png"))

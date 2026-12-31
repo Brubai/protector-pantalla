@@ -704,6 +704,10 @@ window.addEventListener('appinstalled', () => {
 document.body.dataset.hud = 'closed';
 selectModule(state.activeModule);
 syncHudInputs();
+if (renderUsage.pendingServerPrompt) {
+  openHud();
+  document.getElementById('usage-connection')?.scrollIntoView({ block: 'center' });
+}
 
 function tick(perfNow) {
   const displayDate = getDisplayDate();
