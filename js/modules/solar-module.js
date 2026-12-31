@@ -372,13 +372,15 @@ export function createSolarModule() {
       const motion = state.skyMotion ?? 'path';
       const northArrow = state.skyNorthArrow;
       const initials = state.skyInitials;
-      const showSolarTimes = state.skySolarTimes !== false;
+      const solarTimesMode = state.skySolarTimes === false
+        ? 'off'
+        : (state.skySolarTimes === 'off' || state.skySolarTimes === 'top' ? state.skySolarTimes : 'diagram');
       const showSunLine = state.skySunLine !== false;
       // Only the camera needs animation at frame rate. Keep static sky views
       // on the canvas between ticks, including during clock animations.
       const frame = [dayKey, Math.floor(+displayDate / 1000), yaw, tilt,
         document.body.dataset.mode, document.body.dataset.accent, state.skyBodies, motion,
-        northArrow, initials, showSolarTimes, showSunLine].join('|');
+        northArrow, initials, solarTimesMode, showSunLine].join('|');
       if (frame === lastFrame) return;
       lastFrame = frame;
 
@@ -390,8 +392,9 @@ export function createSolarModule() {
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, width, height);
 
-      // Leave clean breathing room on left & right so sunrise/sunset times sit OUTSIDE the horizon ellipse
-      const R = Math.max(44, Math.min((width - 134) * 0.5, height * 0.42));
+      // Leave clean breathing room on left & right when sunrise/sunset times sit beside the horizon ellipse
+      const sideMargin = solarTimesMode === 'diagram' ? 134 : 56;
+      const R = Math.max(44, Math.min((width - sideMargin) * 0.5, height * 0.42));
       const cx = width * 0.5;
       const cy = Math.min(height * 0.62, height - R * 1.15 * Math.sin(tilt) - 24);
       const horizonEllipse = { cx, cy, rx: R, ry: R * Math.sin(tilt) };
@@ -763,8 +766,52 @@ export function createSolarModule() {
         }
       };
 
-      // Place Sunrise time near pRise, with remaining time until sunrise (HH:MM) directly above it while sun is down
-      if (showSolarTimes && pRise && summary.sunrise) {
+      const drawCornerLines = (lines, align) => {
+        let maxW = 0;
+        let totalH = 0;
+        const lineGap = 2;
+
+        const measured = lines.map((ln) => {
+          ctx.font = `${ln.weight || 600} ${ln.size}px ${fontFamily}`;
+          const w = Math.ceil(ctx.measureText(ln.text).width);
+          const h = Math.ceil(ln.size * 1.18);
+          maxW = Math.max(maxW, w);
+          totalH += h;
+          return { ...ln, w, h };
+        });
+        totalH += lineGap * Math.max(0, measured.length - 1);
+
+        const textW = maxW + 4;
+        const textH = totalH + 2;
+        const x = align === 'left' ? bounds.minX : bounds.maxX - textW;
+        const y = bounds.minY;
+
+        obstacleBoxes.push({
+          x,
+          y,
+          w: textW,
+          h: textH,
+          cx: x + textW * 0.5,
+          cy: y + textH * 0.5
+        });
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+        ctx.fillRect(x - 1, y - 1, textW + 2, textH + 2);
+
+        let curY = y + 1;
+        const textX = align === 'left' ? x + 2 : x + textW - 2;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        for (const ln of measured) {
+          ctx.font = `${ln.weight || 600} ${ln.size}px ${fontFamily}`;
+          ctx.fillStyle = ln.color;
+          ctx.fillText(ln.text, textX, curY + ln.h * 0.5);
+          curY += ln.h + lineGap;
+        }
+      };
+
+      // Place Sunrise time near pRise (or top-left corner), with remaining time until sunrise (HH:MM) while sun is down
+      if (solarTimesMode !== 'off' && pRise && summary.sunrise) {
         const isAfterSunset =
           (!pos.isDay && summary.solarNoon && displayDate >= summary.solarNoon) ||
           (summary.sunset && displayDate >= summary.sunset);
@@ -775,50 +822,52 @@ export function createSolarModule() {
         const riseLabelDate = (isAfterSunset && cachedNextSunrise) ? cachedNextSunrise : summary.sunrise;
         const riseText = formatTime12h(riseLabelDate);
         const riseAngle = Math.atan2(pRise.y - cy, pRise.x - cx);
-        const riseLines = [];
-
-        if (nextSunrise && displayDate < nextSunrise) {
-          riseLines.push({
+        const riseRemLine = (nextSunrise && displayDate < nextSunrise)
+          ? {
             text: formatCountdownHHMM(nextSunrise, displayDate),
             size: remFontSize,
             color: accent,
             weight: 600
-          });
-        }
-
-        riseLines.push({
+          }
+          : null;
+        const riseTimeLine = {
           text: riseText,
           size: timeFontSize,
           color: isNight ? `rgba(${rgb}, 0.72)` : textPrimary,
           weight: 500
-        });
+        };
 
-        drawPlacedLines(riseLines, pRise, riseAngle);
+        if (solarTimesMode === 'top') {
+          drawCornerLines(riseRemLine ? [riseTimeLine, riseRemLine] : [riseTimeLine], 'left');
+        } else {
+          drawPlacedLines(riseRemLine ? [riseRemLine, riseTimeLine] : [riseTimeLine], pRise, riseAngle);
+        }
       }
 
-      // Place Sunset time near pSet, with remaining daylight (HH:MM) directly above it while sun is up
-      if (showSolarTimes && pSet && summary.sunset) {
+      // Place Sunset time near pSet (or top-right corner), with remaining daylight (HH:MM) while sun is up
+      if (solarTimesMode !== 'off' && pSet && summary.sunset) {
         const setText = formatTime12h(summary.sunset);
         const setAngle = Math.atan2(pSet.y - cy, pSet.x - cx);
-        const setLines = [];
-
-        if (pos.isDay && displayDate < summary.sunset) {
-          setLines.push({
+        const setRemLine = (pos.isDay && displayDate < summary.sunset)
+          ? {
             text: formatCountdownHHMM(summary.sunset, displayDate),
             size: remFontSize,
             color: accent,
             weight: 600
-          });
-        }
-
-        setLines.push({
+          }
+          : null;
+        const setTimeLine = {
           text: setText,
           size: timeFontSize,
           color: isNight ? `rgba(${rgb}, 0.72)` : textPrimary,
           weight: 500
-        });
+        };
 
-        drawPlacedLines(setLines, pSet, setAngle);
+        if (solarTimesMode === 'top') {
+          drawCornerLines(setRemLine ? [setTimeLine, setRemLine] : [setTimeLine], 'right');
+        } else {
+          drawPlacedLines(setRemLine ? [setRemLine, setTimeLine] : [setTimeLine], pSet, setAngle);
+        }
       }
 
       // Place Sun Elevation right beside the live sun marker (radially outward from center)

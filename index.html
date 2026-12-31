@@ -243,8 +243,13 @@
         <div class="toggle-row">
           <label class="toggle-item"><input type="checkbox" id="sky-north-arrow"> Flecha al norte en vez de letras</label>
           <label class="toggle-item"><input type="checkbox" id="sky-initials"> Iniciales junto a los astros</label>
-          <label class="toggle-item"><input type="checkbox" id="sky-solar-times" checked> Horarios de salida y puesta del Sol</label>
           <label class="toggle-item"><input type="checkbox" id="sky-sun-line" checked> Línea del centro al Sol</label>
+        </div>
+        <div class="hud-card-title">HORARIOS DE SALIDA Y PUESTA DEL SOL</div>
+        <div class="segmented small" id="sky-solar-times" role="group" aria-label="Horarios de salida y puesta del Sol">
+          <button type="button" data-solar-times="off">Ocultos</button>
+          <button type="button" data-solar-times="diagram">En el diagrama</button>
+          <button type="button" data-solar-times="top">Arriba</button>
         </div>
         <div class="hud-card-title">WIDGET · SISTEMA SOLAR</div>
         <div class="segmented small" id="system-mode">

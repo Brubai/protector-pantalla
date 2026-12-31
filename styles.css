@@ -1202,8 +1202,8 @@ input[type="range"] {
 #clock-days svg { width: clamp(10px,3.3vh,17px); aspect-ratio: 1; height: auto; }
 #sky-bodies { gap: 6px 12px; }
 #sky-bodies label { gap: 2px; }
-#system-mode, #usage-location, #sky-motion { flex-wrap: wrap; }
-#system-mode button, #usage-location button, #sky-motion button { flex: 1 0 auto; }
+#system-mode, #usage-location, #sky-motion, #sky-solar-times { flex-wrap: wrap; }
+#system-mode button, #usage-location button, #sky-motion button, #sky-solar-times button { flex: 1 0 auto; }
 #system-icon-option[hidden] { display: none; }
 #orrery.orrery-corner:not([hidden]) {
   position: absolute;

@@ -46,7 +46,6 @@ export function setupSky(state, save) {
   const displayOptions = [
     ['sky-north-arrow', 'skyNorthArrow', false],
     ['sky-initials', 'skyInitials', false],
-    ['sky-solar-times', 'skySolarTimes', true],
     ['sky-sun-line', 'skySunLine', true],
     ['system-icon-large', 'systemIconLarge', true]
   ];
@@ -77,10 +76,52 @@ export function setupSky(state, save) {
     button.onclick = () => {
       state.skyMotion = button.dataset.motion;
       syncMotionChoices();
+  if (state.skySolarTimes === false) state.skySolarTimes = 'off';
+  else if (state.skySolarTimes === true || state.skySolarTimes == null) state.skySolarTimes = 'diagram';
+  const solarTimesChoices = [...document.querySelectorAll('#sky-solar-times button')];
+  if (!solarTimesChoices.some(button => button.dataset.solarTimes === state.skySolarTimes)) {
+    state.skySolarTimes = 'diagram';
+  }
+  function syncSolarTimesChoices() {
+    for (const button of solarTimesChoices) {
+      const active = button.dataset.solarTimes === state.skySolarTimes;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  }
+  for (const button of solarTimesChoices) {
+    button.onclick = () => {
+      state.skySolarTimes = button.dataset.solarTimes;
+      syncSolarTimesChoices();
+      save();
+    };
+  }
+  syncSolarTimesChoices();
       save();
     };
   }
   syncMotionChoices();
+  if (state.skySolarTimes === false) state.skySolarTimes = 'off';
+  else if (state.skySolarTimes === true || state.skySolarTimes == null) state.skySolarTimes = 'diagram';
+  const solarTimesChoices = [...document.querySelectorAll('#sky-solar-times button')];
+  if (!solarTimesChoices.some(button => button.dataset.solarTimes === state.skySolarTimes)) {
+    state.skySolarTimes = 'diagram';
+  }
+  function syncSolarTimesChoices() {
+    for (const button of solarTimesChoices) {
+      const active = button.dataset.solarTimes === state.skySolarTimes;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  }
+  for (const button of solarTimesChoices) {
+    button.onclick = () => {
+      state.skySolarTimes = button.dataset.solarTimes;
+      syncSolarTimesChoices();
+      save();
+    };
+  }
+  syncSolarTimesChoices();
   for (const [key,label] of Object.entries(names)) {
     const item = document.createElement('label');
     item.className = 'toggle-item';
