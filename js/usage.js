@@ -1,6 +1,41 @@
+const HOUR = 3600000;
 const DAY = 86400000;
 const byId = id => document.getElementById(id);
 const billingDateFormat = new Intl.DateTimeFormat('es-AR', {dateStyle: 'short'});
+
+function parseDurationDdHh(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const match = /^(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?$/i.exec(trimmed);
+  if (!match || (match[1] == null && match[2] == null)) return null;
+  const days = match[1] != null ? Number(match[1]) : 0;
+  const hours = match[2] != null ? Number(match[2]) : 0;
+  if (match[1] != null && hours >= 24) return null;
+  const ms = (days * 24 + hours) * HOUR;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+function formatDdHh(ms) {
+  const totalHours = Math.max(0, Math.round(ms / HOUR));
+  const d = Math.floor(totalHours / 24);
+  const h = totalHours % 24;
+  return d ? `${d}d${h}h` : `${h}h`;
+}
+
+function formatFloorRemaining(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  // Allow a 60s margin so exact entries like "2d0h" or "8h" do not flicker down immediately.
+  const adjusted = ms + 60000;
+  const d = Math.floor(adjusted / DAY);
+  if (d >= 1) return { val: String(d), unit: 'd' };
+  const h = Math.floor(adjusted / HOUR);
+  return { val: h >= 1 ? `${h}h` : '<1h', unit: '' };
+}
+
+function toLocalDatetimeInput(ms) {
+  const date = new Date(ms);
+  return new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 
 function monthlyCycle(today, day) {
   if (!Number.isInteger(day) || day < 1 || day > 31) return null;
@@ -52,10 +87,22 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
     migrated = true;
   }
   const toggle = byId('usage-toggle');
-  const showDays = byId('show-reset-days');
-  showDays.checked = !!state.showResetDays;
-  showDays.onchange = () => {
-    state.showResetDays = showDays.checked;
+  const showWeekly = byId('show-weekly-days');
+  const showSub = byId('show-sub-days');
+  if (state.showWeeklyDays === undefined && state.showSubDays === undefined) {
+    state.showSubDays = !!state.showResetDays;
+    state.showWeeklyDays = false;
+    migrated = true;
+  }
+  showWeekly.checked = !!state.showWeeklyDays;
+  showSub.checked = !!state.showSubDays;
+  showWeekly.onchange = () => {
+    state.showWeeklyDays = showWeekly.checked;
+    render();
+    save();
+  };
+  showSub.onchange = () => {
+    state.showSubDays = showSub.checked;
     render();
     save();
   };
@@ -72,6 +119,7 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
   const options = byId('usage-options');
   const status = byId('usage-status');
   const input = byId('usage-input');
+  const remainingInput = byId('usage-remaining');
   const reset = byId('usage-reset');
   const billing = byId('billing-day');
   for (let day = 1; day <= 31; day++) billing.add(new Option(`Día ${day}`, day));
@@ -91,6 +139,12 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
   if (manual.Claude) {
     manual.AntigravityShared ??= { ...manual.Claude, provider: 'AntigravityShared' };
     delete manual.Claude;
+    migrated = true;
+  }
+  const manualReset = state.manualReset ??= {};
+  if (manualReset.Claude) {
+    manualReset.AntigravityShared ??= { ...manualReset.Claude };
+    delete manualReset.Claude;
     migrated = true;
   }
   if (migrated) save();
@@ -154,14 +208,42 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
   // Keep live readings out of the settings persisted in localStorage.
   Object.defineProperty(state, 'usage', {value: null, writable: true, enumerable: false});
 
+  function effectiveRecord(name, nowMs) {
+    if (manual[name]) return manual[name];
+    const override = manualReset[name];
+    const overrideTs = Date.parse(override?.resetAt);
+    const reading = readings[name];
+    const readingTs = Date.parse(reading?.resetAt);
+    const validOverride = Number.isFinite(overrideTs) &&
+      !(overrideTs <= nowMs && Number.isFinite(readingTs) && readingTs > nowMs);
+    if (reading) {
+      return validOverride ? { ...reading, resetAt: override.resetAt, manualReset: true } : reading;
+    }
+    if (validOverride) {
+      return {
+        provider: name,
+        percent: NaN,
+        resetAt: override.resetAt,
+        updatedAt: override.updatedAt,
+        source: 'Reinicio manual',
+        manualReset: true
+      };
+    }
+    return null;
+  }
+
   function render() {
     const provider = state.provider;
-    state.usage = manual[provider] || readings[provider] || null;
+    const now = getDisplayDate();
+    const nowMs = +now;
+    state.usage = effectiveRecord(provider, nowMs);
     options.hidden = !toggle.checked;
     widget.hidden = !toggle.checked || !rows.some(item => item.check.checked);
-    const now = getDisplayDate();
     const split = state.usageLocation === 'days';
     const full = state.usageLocation === 'clock';
+    const dualDays = showWeekly.checked && showSub.checked;
+    widget.classList.toggle('dual-days', dualDays);
+    clockDays.classList.toggle('dual-days', dualDays);
     const host = full ? byId('clock-stage') : panel;
     if (widget.parentElement !== host) host.append(widget);
     positions.forEach(button => {
@@ -176,43 +258,110 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
       if (dots.parentElement !== parent) parent.append(dots);
       group.hidden = !check.checked;
       row.hidden = !check.checked;
-      const record = manual[name] || readings[name];
+      const record = effectiveRecord(name, nowMs);
       const end = Date.parse(record?.resetAt);
-      const expired = end <= now;
+      const hasReset = Number.isFinite(end);
+      const expired = hasReset && end <= nowMs;
+      const weeklyMs = hasReset && !expired ? end - nowMs : NaN;
+      const weeklyDays = Number.isFinite(weeklyMs) ? weeklyMs / DAY : NaN;
       const cycle = monthlyCycle(now, billingDays[name]);
-      const days = cycle?.days ?? Math.max(0, Math.ceil((end - now) / DAY));
-      const valid = record && !expired;
+      const hasPercent = record && Number.isFinite(record.percent);
+      const valid = hasPercent && !expired;
       const percent = valid ? Math.round(record.percent) + '%' : '—';
-      const offline = record && !manual[name] && !connected;
+      const offline = hasPercent && !manual[name] && !connected;
       row.querySelector('.usage-percent').textContent = offline ? percent + '\u00a0*' : percent;
       row.querySelector('.agent-bar-fill').style.width = valid ? record.percent + '%' : '0%';
-      dots.classList.toggle('unknown', !Number.isFinite(days));
-      // The final three segments are seven days each. The first absorbs the
-      // extra days in Copilot's calendar month.
-      let firstSpan = cycle ? cycle.length - 21 : 7;
-      if (!cycle && name === 'Copilot' && Number.isFinite(end)) {
-        const lastCycleDay = new Date(end - 1);
-        const monthEnd = new Date(Date.UTC(lastCycleDay.getUTCFullYear(), lastCycleDay.getUTCMonth() + 1, 0));
-        firstSpan = monthEnd.getUTCDate() - 21;
+      const segs = [...meter.children];
+      const setSeg = (i, fraction, fromLeft = false) => {
+        segs[i].style.setProperty('--remaining', `${Math.max(0, Math.min(1, fraction)) * 100}%`);
+        segs[i].classList.toggle('from-left', fromLeft);
+      };
+      if (cycle && name !== 'Copilot' && Number.isFinite(weeklyDays)) {
+        const cap = Math.min(weeklyDays, cycle.days);
+        const after = Math.max(0, cycle.days - cap);
+        const tailSpan = Math.max(7, cycle.length - 21);
+        if (after <= 0) {
+          setSeg(0, 0);
+          setSeg(1, 0);
+          setSeg(2, 0);
+          setSeg(3, cap / 7);
+        } else if (after <= 7) {
+          setSeg(0, 0);
+          setSeg(1, 0);
+          setSeg(2, cap / 7);
+          setSeg(3, after / 7, true);
+        } else if (after <= 14) {
+          setSeg(0, 0);
+          setSeg(1, cap / 7);
+          setSeg(2, 1);
+          setSeg(3, (after - 7) / 7, true);
+        } else {
+          setSeg(0, cap / 7);
+          setSeg(1, 1);
+          setSeg(2, 1);
+          setSeg(3, Math.min(1, (after - 14) / tailSpan), true);
+        }
+        dots.classList.remove('unknown');
+      } else if (cycle) {
+        const firstSpan = cycle.length - 21;
+        for (let i = 0; i < 4; i++) {
+          setSeg(i, (cycle.days - (3 - i) * 7) / (i === 0 ? firstSpan : 7));
+        }
+        dots.classList.remove('unknown');
+      } else if (Number.isFinite(weeklyDays)) {
+        if (name === 'Copilot') {
+          const lastCycleDay = new Date(end - 1);
+          const monthEnd = new Date(Date.UTC(lastCycleDay.getUTCFullYear(), lastCycleDay.getUTCMonth() + 1, 0));
+          const firstSpan = monthEnd.getUTCDate() - 21;
+          for (let i = 0; i < 4; i++) {
+            setSeg(i, (weeklyDays - (3 - i) * 7) / (i === 0 ? firstSpan : 7));
+          }
+        } else {
+          setSeg(0, 0);
+          setSeg(1, 0);
+          setSeg(2, 0);
+          setSeg(3, weeklyDays / 7);
+        }
+        dots.classList.remove('unknown');
+      } else {
+        for (let i = 0; i < 4; i++) setSeg(i, 0);
+        dots.classList.add('unknown');
       }
-      [...meter.children].forEach((segment, i) => {
-        const span = i === 0 ? firstSpan : 7;
-        const remaining = Number.isFinite(days) ? days - (3 - i) * 7 : 0;
-        const fraction = Math.max(0, Math.min(1, remaining / span));
-        segment.style.setProperty('--remaining', `${fraction * 100}%`);
-      });
-      if (showDays.checked) dots.dataset.label = Number.isFinite(days) ? `${days} d` : '—';
-      else delete dots.dataset.label;
-      const time = cycle ? `Renovación mensual el ${billingDateFormat.format(cycle.end)} · ${days === 1 ? 'falta 1 día' : `faltan ${days} días`}`
-        : expired ? 'Ciclo vencido' : Number.isFinite(days)
-        ? days === 1 ? 'Falta 1 día o menos' : 'Faltan ' + days + ' días'
-        : 'Sin fecha de reinicio';
+      const weeklyPart = name !== 'Copilot' ? formatFloorRemaining(weeklyMs) : null;
+      const subPart = cycle ? { val: String(cycle.days), unit: 'd' }
+        : (name === 'Copilot' ? formatFloorRemaining(weeklyMs) : null);
+      const fmtPart = part => part.unit ? `${part.val} ${part.unit}` : part.val;
+      if (showWeekly.checked && showSub.checked) {
+        if (weeklyPart && subPart) dots.dataset.label = `${weeklyPart.val}-${subPart.val} d`;
+        else if (weeklyPart) dots.dataset.label = fmtPart(weeklyPart);
+        else if (subPart) dots.dataset.label = fmtPart(subPart);
+        else dots.dataset.label = '—';
+      } else if (showWeekly.checked) {
+        dots.dataset.label = weeklyPart ? fmtPart(weeklyPart) : '—';
+      } else if (showSub.checked) {
+        dots.dataset.label = subPart ? fmtPart(subPart) : '—';
+      } else {
+        delete dots.dataset.label;
+      }
+      const subText = cycle
+        ? `Renovación mensual el ${billingDateFormat.format(cycle.end)} · ${cycle.days === 1 ? 'falta 1 día' : `faltan ${cycle.days} días`}`
+        : null;
+      const weeklyText = expired
+        ? 'Ciclo vencido'
+        : Number.isFinite(weeklyMs)
+          ? (name === 'Copilot'
+            ? `Reinicio mensual en ${formatDdHh(weeklyMs)}`
+            : `Reinicio semanal en ${formatDdHh(weeklyMs)}`)
+          : null;
+      const timeParts = [weeklyText, subText].filter(Boolean);
+      const time = timeParts.length ? timeParts.join(' · ') : 'Sin fecha de reinicio';
       let detail = record
-        ? record.source + ' · ' + percent + ' · ' + time + (offline ? ' · última lectura sin conexión' : '')
+        ? record.source + (record.manualReset && hasPercent ? ' (reinicio manual)' : '') +
+          ' · ' + percent + ' · ' + time + (offline ? ' · última lectura sin conexión' : '')
         : name === 'ClaudeAccount'
           ? 'Ingresá el porcentaje usado y el reinicio semanal de tu cuenta de Claude.'
           : 'Sin datos. Usá el servidor local o ingresá la cuota.';
-      if (cycle && !record) detail += ' ' + time;
+      if (cycle && !record) detail += ' ' + subText;
       if (cycle && expired) detail += ' · Lectura de cuota vencida';
       row.title = labels.get(name) + ' · ' + detail;
       row.setAttribute('aria-label', row.title);
@@ -231,36 +380,113 @@ export function setupUsage(state, save, getDisplayDate = () => new Date()) {
     billing.value = billingDays[name] ?? '';
     byId('claude-usage-source').hidden = name !== 'ClaudeAccount';
     const entry = manual[name];
+    const resetEntry = manualReset[name];
+    const liveReading = readings[name];
     input.value = entry?.percent ?? '';
+    input.placeholder = Number.isFinite(liveReading?.percent)
+      ? `Automático (${Math.round(liveReading.percent)}%)`
+      : 'Ej: 35';
+    remainingInput.value = '';
+    remainingInput.setCustomValidity('');
     reset.value = '';
     reset.setCustomValidity('');
-    if (entry?.resetAt) {
-      const date = new Date(entry.resetAt);
-      reset.value = new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0,16);
+    const presetReset = entry?.resetAt ?? resetEntry?.resetAt;
+    if (presetReset) {
+      const ms = Date.parse(presetReset);
+      if (Number.isFinite(ms)) {
+        reset.value = toLocalDatetimeInput(ms);
+        const rem = ms - +getDisplayDate();
+        if (rem > 0) remainingInput.value = formatDdHh(rem);
+      }
     }
     render();
   }
   buttons.forEach(button => button.onclick = () => { select(button.dataset.provider); save(); });
   toggle.onchange = () => { state.showUsage = toggle.checked; render(); save(); };
-  reset.oninput = () => reset.setCustomValidity('');
+  remainingInput.oninput = () => {
+    remainingInput.setCustomValidity('');
+    reset.setCustomValidity('');
+    const ms = parseDurationDdHh(remainingInput.value);
+    if (ms !== null) reset.value = toLocalDatetimeInput(+getDisplayDate() + ms);
+  };
+  reset.oninput = () => {
+    reset.setCustomValidity('');
+    remainingInput.setCustomValidity('');
+    if (!reset.value) return;
+    const ms = +new Date(reset.value) - +getDisplayDate();
+    if (Number.isFinite(ms) && ms > 0) remainingInput.value = formatDdHh(ms);
+  };
   byId('usage-form').onsubmit = event => {
     event.preventDefault();
-    const end = new Date(reset.value);
+    const nowMs = +getDisplayDate();
     const cycleDays = state.provider === 'Copilot' ? 31 : 7;
-    const now = Date.now();
-    if (!Number.isFinite(+end) || +end <= now || +end > now + cycleDays * DAY) {
-      reset.setCustomValidity(`Elegí un reinicio dentro de los próximos ${cycleDays} días.`);
-      reset.reportValidity();
+    let endMs = NaN;
+    const rawRem = remainingInput.value.trim();
+    if (rawRem) {
+      const durMs = parseDurationDdHh(rawRem);
+      if (durMs === null) {
+        remainingInput.setCustomValidity('Usá el formato DdHh (ej: 6d8h, 2d o 8h), con horas < 24 si indicás días.');
+        remainingInput.reportValidity();
+        return;
+      }
+      endMs = nowMs + durMs;
+      if (durMs > cycleDays * DAY) {
+        remainingInput.setCustomValidity(`Elegí un reinicio dentro de los próximos ${cycleDays} días.`);
+        remainingInput.reportValidity();
+        return;
+      }
+    } else if (reset.value) {
+      endMs = +new Date(reset.value);
+      if (!Number.isFinite(endMs) || endMs <= nowMs || endMs > nowMs + cycleDays * DAY) {
+        reset.setCustomValidity(`Elegí un reinicio dentro de los próximos ${cycleDays} días.`);
+        reset.reportValidity();
+        return;
+      }
+    } else if (!Number.isFinite(input.valueAsNumber)) {
+      remainingInput.setCustomValidity('Ingresá el tiempo restante (ej: 6d8h) o una fecha de reinicio.');
+      remainingInput.reportValidity();
       return;
     }
-    manual[state.provider] = { provider: state.provider, percent: input.valueAsNumber,
-      resetAt: end.toISOString(), updatedAt: new Date().toISOString(), source: 'Manual' };
-    render();
+    const hasPercentInput = input.value.trim() !== '' && Number.isFinite(input.valueAsNumber);
+    const nowIso = new Date(nowMs).toISOString();
+    if (hasPercentInput && Number.isFinite(endMs)) {
+      manual[state.provider] = {
+        provider: state.provider,
+        percent: input.valueAsNumber,
+        resetAt: new Date(endMs).toISOString(),
+        updatedAt: nowIso,
+        source: 'Manual'
+      };
+      delete manualReset[state.provider];
+    } else if (Number.isFinite(endMs)) {
+      manualReset[state.provider] = {
+        resetAt: new Date(endMs).toISOString(),
+        updatedAt: nowIso
+      };
+      delete manual[state.provider];
+    } else if (hasPercentInput) {
+      const prevReset = manual[state.provider]?.resetAt ?? manualReset[state.provider]?.resetAt ?? readings[state.provider]?.resetAt;
+      if (!prevReset || Date.parse(prevReset) <= nowMs) {
+        remainingInput.setCustomValidity('Indicá también cuánto falta para el reinicio (ej: 6d8h).');
+        remainingInput.reportValidity();
+        return;
+      }
+      manual[state.provider] = {
+        provider: state.provider,
+        percent: input.valueAsNumber,
+        resetAt: prevReset,
+        updatedAt: nowIso,
+        source: 'Manual'
+      };
+      delete manualReset[state.provider];
+    }
+    select(state.provider);
     save();
     byId('usage-config').open = false;
   };
   byId('usage-auto').onclick = () => {
     delete manual[state.provider];
+    delete manualReset[state.provider];
     select(state.provider);
     save();
     byId('usage-config').open = false;

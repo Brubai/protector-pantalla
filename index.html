@@ -184,7 +184,8 @@
         </div>
         <label class="toggle-item"><input type="checkbox" id="usage-toggle"> Widgets de consumo</label>
         <div id="usage-options" aria-label="Proveedores visibles"></div>
-        <label class="toggle-item"><input type="checkbox" id="show-reset-days"> Mostrar los días restantes junto al indicador</label>
+        <label class="toggle-item"><input type="checkbox" id="show-weekly-days"> Mostrar días para reinicio semanal</label>
+        <label class="toggle-item"><input type="checkbox" id="show-sub-days"> Mostrar días restantes de suscripción</label>
         <div class="hud-card-title">CONSUMO Y REINICIO · UBICACIÓN</div>
         <div class="segmented small" id="usage-location">
           <button data-place="panel">Panel derecho</button>
@@ -220,8 +221,9 @@
           <summary>Ingresar consumo y reinicio</summary>
           <a class="usage-source" id="claude-usage-source" href="https://claude.ai/settings/usage" target="_blank" rel="noopener noreferrer" hidden>Ver cuota semanal en Claude</a>
           <form id="usage-form">
-            <label>Usado % <input id="usage-input" type="number" min="0" max="100" step="0.1" required></label>
-            <label>Reinicio local <input id="usage-reset" type="datetime-local" required></label>
+            <label>Usado % <input id="usage-input" type="number" min="0" max="100" step="0.1" placeholder="Automático si queda vacío"></label>
+            <label>Falta para reinicio <input id="usage-remaining" type="text" placeholder="Ej: 6d8h" autocomplete="off" spellcheck="false"></label>
+            <label>Reinicio local <input id="usage-reset" type="datetime-local"></label>
             <div class="btn-row">
               <button class="btn-ghost">GUARDAR</button>
               <button class="btn-ghost" type="button" id="usage-auto">VOLVER A AUTOMÁTICO</button>

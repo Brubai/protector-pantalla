@@ -1097,7 +1097,8 @@ input[type="range"] {
   font-size: clamp(9px,1.3vw,13px);
   color: var(--text-primary);
 }
-#usage-widget:has(.usage-days[data-label]) { --usage-label-size: calc(4ch + 4px); }
+#usage-widget:has(.usage-days[data-label]) { --usage-label-size: calc(var(--usage-label-width, 4ch) + 4px); }
+#usage-widget.dual-days, #clock-days.dual-days { --usage-label-width: 6.5ch; }
 .usage-row:not([hidden]) {
   --old-bar-width: calc(100% - var(--usage-logo-size) - 6ch - var(--reset-reference-width)
     - 3 * var(--previous-usage-gap) - 4px - var(--usage-label-size, 0px));
@@ -1139,7 +1140,7 @@ input[type="range"] {
 .usage-days[data-label]::after {
   content: attr(data-label);
   flex: none;
-  width: 4ch;
+  min-width: var(--usage-label-width, 4ch);
   white-space: nowrap;
   text-align: right;
 }
@@ -1157,6 +1158,9 @@ input[type="range"] {
   border-radius: 1px;
   border: 1px solid var(--text-dim);
   background: linear-gradient(to left, var(--accent) var(--remaining, 0%), transparent var(--remaining, 0%));
+}
+.reset-meter i.from-left {
+  background: linear-gradient(to right, var(--accent) var(--remaining, 0%), transparent var(--remaining, 0%));
 }
 .usage-days.unknown { opacity: .45; }
 #usage-status, #usage-config, #usage-connection { font-size: 11px; color: #bbc0c9; }
